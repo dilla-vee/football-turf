@@ -36,17 +36,20 @@ $token = trim($_GET['t'] ?? '');
         <!-- Initial Loading State -->
         <div id="loadingView" style="text-align:center; padding:3rem 1rem;">
             <div class="poll-dot" style="width:16px; height:16px; margin:0 auto 1rem; display:block;"></div>
-            <p style="color:var(--text-secondary); font-size:0.95rem;">Checking your match pass...</p>
+            <p id="loadingStatusText" style="color:var(--text-secondary); font-size:0.95rem;">Checking your match pass...</p>
         </div>
 
-        <!-- Friendly Error State (Invalid Token) -->
+        <!-- Friendly Error State (Invalid Token / Connection Issue) -->
         <div id="errorView" class="error-screen" style="display:none;">
             <div class="error-icon" id="errorIconBox"></div>
             <h2 class="error-title" id="errorTitle">Match Pass Invalid</h2>
             <p class="error-desc" id="errorDesc">
                 This personal link is invalid, expired, or was altered. Please check the WhatsApp link sent by the match organizer.
             </p>
-            <a href="index.php" class="btn btn-outline" style="margin-top:1rem;">Back to Home</a>
+            <div style="display:flex; gap:0.75rem; justify-content:center; flex-wrap:wrap; margin-top:1.25rem;">
+                <button type="button" id="retryLoadBtn" class="btn btn-primary" style="display:none; padding:0.6rem 1.25rem;">Try Again</button>
+                <a href="index.php" class="btn btn-outline" style="padding:0.6rem 1.25rem;">Back to Home</a>
+            </div>
         </div>
 
         <!-- Main Player App View -->

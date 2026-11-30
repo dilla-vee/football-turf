@@ -159,6 +159,19 @@ function ensureDatabaseTeamSupport(PDO $pdo): void {
             $insT3 = $pdo->prepare("INSERT INTO teams (id, name) VALUES (3, 'Parklands FC')");
             $insT3->execute();
         }
+
+        // Auto-heal roster to guarantee the exact 18-player balanced draw requirements:
+        // 1. Remove Demicko or legacy test players if present
+        $pdo->exec("DELETE FROM players WHERE name = 'Demicko' OR id = 19");
+
+        // 2. Ensure Otis and Maina are regular tier
+        $pdo->exec("UPDATE players SET tier = 'regular' WHERE name IN ('Otis', 'Maina') AND tier != 'regular'");
+
+        // 3. Ensure the 8 skilled players are skilled tier
+        $pdo->exec("UPDATE players SET tier = 'skilled' WHERE name IN ('Jimmy', 'Oliver', 'Jensen', 'Eddie', 'Maxy', 'Kristian', 'Spruu', 'Marto') AND tier != 'skilled'");
+
+        // 4. Ensure the 10 regular players are regular tier
+        $pdo->exec("UPDATE players SET tier = 'regular' WHERE name IN ('Otis', 'Josee', 'Cyro', 'Don', 'Maina', 'Kimi', 'Laban', 'Fidel', 'Zack', 'Joe') AND tier != 'regular'");
     } catch (Throwable $e) {
         // Non-blocking if table not ready yet
     }

@@ -18,10 +18,15 @@
         pollIntervalId: null
     };
 
+    let initialRetryCount = 0;
+    const MAX_INITIAL_RETRIES = 3;
+
     // DOM Elements
     const elements = {
         loadingView: document.getElementById('loadingView'),
+        loadingStatusText: document.getElementById('loadingStatusText'),
         errorView: document.getElementById('errorView'),
+        retryLoadBtn: document.getElementById('retryLoadBtn'),
         appView: document.getElementById('appView'),
         playerNameDisplay: document.getElementById('playerNameDisplay'),
         waitingSection: document.getElementById('waitingSection'),
@@ -44,6 +49,18 @@
             return;
         }
 
+        if (elements.retryLoadBtn) {
+            elements.retryLoadBtn.addEventListener('click', function () {
+                initialRetryCount = 0;
+                if (elements.errorView) elements.errorView.style.display = 'none';
+                if (elements.loadingView) elements.loadingView.style.display = 'block';
+                if (elements.loadingStatusText) {
+                    elements.loadingStatusText.textContent = 'Reconnecting to match server...';
+                }
+                fetchStatus(true);
+            });
+        }
+
         fetchStatus(true);
         startPolling();
     }
@@ -60,31 +77,66 @@
 
     // Fetch live status from backend
     async function fetchStatus(isInitialLoad = false) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 12000);
+
         try {
             const response = await fetch(`api.php?action=status&t=${encodeURIComponent(state.token)}`, {
-                headers: { 'Accept': 'application/json' }
+                headers: { 'Accept': 'application/json' },
+                signal: controller.signal
             });
+            clearTimeout(timeoutId);
 
             let data;
             try {
                 data = await response.json();
             } catch (jsonErr) {
                 if (isInitialLoad) {
-                    showError('Server Error', 'The server returned an unexpected response. Please contact the match organizer.');
+                    if (initialRetryCount < MAX_INITIAL_RETRIES) {
+                        initialRetryCount++;
+                        if (elements.loadingStatusText) {
+                            elements.loadingStatusText.textContent = `Connecting to match server (attempt ${initialRetryCount}/${MAX_INITIAL_RETRIES})...`;
+                        }
+                        setTimeout(() => fetchStatus(true), 2500);
+                        return;
+                    }
+                    showError('Server Error', 'The match server returned an unexpected response. Please tap Try Again or contact the organizer.', true);
                 }
                 return;
             }
 
             if (!response.ok || !data.success) {
-                if (isInitialLoad) {
+                // If invalid token (400 or 404), show token error (no retry needed)
+                if (response.status === 400 || response.status === 404) {
                     showError(
                         data.error || 'Match Pass Invalid',
-                        'This personal link is invalid, expired, or was altered. Please check the WhatsApp link sent by the match organizer.'
+                        'This personal link is invalid, expired, or was altered. Please check the WhatsApp link sent by the match organizer.',
+                        false
+                    );
+                    return;
+                }
+
+                // If 5xx server issue during cold start, retry or show with retry button
+                if (isInitialLoad) {
+                    if (initialRetryCount < MAX_INITIAL_RETRIES) {
+                        initialRetryCount++;
+                        if (elements.loadingStatusText) {
+                            elements.loadingStatusText.textContent = `Waking up turf server (attempt ${initialRetryCount}/${MAX_INITIAL_RETRIES})...`;
+                        }
+                        setTimeout(() => fetchStatus(true), 2500);
+                        return;
+                    }
+                    showError(
+                        data.error || 'Server Error',
+                        'Unable to connect to the match server. If the server was idle, it may be waking up. Please tap Try Again.',
+                        true
                     );
                 }
                 return;
             }
 
+            // Successfully received status
+            initialRetryCount = 0;
             const wasDrawnBefore = state.teamsDrawn;
             state.player = data.player;
             state.teams = data.teams || [];
@@ -97,17 +149,32 @@
                 console.error('Error rendering player view:', renderErr);
             }
 
-            if (isInitialLoad) {
-                if (elements.loadingView) elements.loadingView.style.display = 'none';
-                if (elements.errorView) elements.errorView.style.display = 'none';
-                if (elements.appView) elements.appView.style.display = 'block';
-            } else if (!wasDrawnBefore && state.teamsDrawn && state.player && state.player.has_picked) {
+            // Always ensure error & loading views are hidden and app view is visible
+            if (elements.loadingView) elements.loadingView.style.display = 'none';
+            if (elements.errorView) elements.errorView.style.display = 'none';
+            if (elements.appView) elements.appView.style.display = 'block';
+
+            if (!wasDrawnBefore && state.teamsDrawn && state.player && state.player.has_picked && !isInitialLoad) {
                 showToast(`Teams have been drawn! You are on ${state.player.team_name}!`, 'success');
             }
         } catch (err) {
-            console.error('Fetch error during polling:', err);
+            clearTimeout(timeoutId);
+            console.error('Fetch error during status check:', err);
+
             if (isInitialLoad) {
-                showError('Network Error', 'Unable to reach the server. Please check your internet connection.');
+                if (initialRetryCount < MAX_INITIAL_RETRIES) {
+                    initialRetryCount++;
+                    if (elements.loadingStatusText) {
+                        elements.loadingStatusText.textContent = `Connecting to match server (attempt ${initialRetryCount}/${MAX_INITIAL_RETRIES})...`;
+                    }
+                    setTimeout(() => fetchStatus(true), 2500);
+                    return;
+                }
+                showError(
+                    'Connection Error',
+                    'Unable to reach the server. If this service was idle, it may be waking up. Please tap Try Again.',
+                    true
+                );
             }
         }
     }
@@ -250,7 +317,7 @@
     }
 
     // Show friendly error page
-    function showError(title, message) {
+    function showError(title, message, showRetry = false) {
         if (elements.loadingView) elements.loadingView.style.display = 'none';
         if (elements.appView) elements.appView.style.display = 'none';
         if (elements.errorView) {
@@ -259,6 +326,9 @@
             const errorDesc = document.getElementById('errorDesc');
             if (errorTitle) errorTitle.textContent = title;
             if (errorDesc) errorDesc.textContent = message;
+            if (elements.retryLoadBtn) {
+                elements.retryLoadBtn.style.display = showRetry ? 'inline-block' : 'none';
+            }
         }
     }
 
