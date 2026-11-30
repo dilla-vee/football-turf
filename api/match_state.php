@@ -185,7 +185,10 @@ function buildMatchPayload(PDO $pdo): array {
     $pickedCount = (int)$countPickedStmt->fetchColumn();
     $requiredPlayers = 18;
     $remainingToPick = max(0, $requiredPlayers - $pickedCount);
-    $canStart = ($pickedCount >= $requiredPlayers && $state === 'setup');
+    
+    // Check draw status
+    $drawState = getDrawState($pdo);
+    $canStart = ($drawState['teams_drawn'] && $state === 'setup');
 
     // 8. Generate WhatsApp share text
     $whatsappText = formatWhatsAppResult($teamsFormatted, $goalsFormatted, $elapsedSeconds, $topScorers, $state);
@@ -195,6 +198,7 @@ function buildMatchPayload(PDO $pdo): array {
         'state' => $state,
         'team_mode' => $teamMode,
         'team_caps' => $caps,
+        'draw_state' => $drawState,
         'started_at' => $startedAt,
         'ended_at' => $endedAt,
         'server_time' => $serverTime,
@@ -298,22 +302,17 @@ function handleStartMatch(PDO $pdo, array $jsonInput = []): void {
             return;
         }
 
-        // Server-side enforcement: Check all 18 players have picked (unless force is requested)
+        // Server-side enforcement: Check that teams have been drawn by admin
         $force = !empty($_POST['force'] ?? ($jsonInput['force'] ?? false));
-        $stmtCount = $pdo->query("SELECT COUNT(*) FROM players WHERE team_id IS NOT NULL");
-        $pickedCount = (int)$stmtCount->fetchColumn();
-        $requiredPlayers = 18;
+        $drawState = getDrawState($pdo);
 
-        if ($pickedCount < $requiredPlayers && !$force) {
+        if (!$drawState['teams_drawn'] && !$force) {
             $pdo->rollBack();
-            $remaining = $requiredPlayers - $pickedCount;
             http_response_code(400);
             echo json_encode([
                 'success' => false,
-                'error' => "Cannot start match: {$remaining} player(s) still need to pick their team ({$pickedCount}/{$requiredPlayers} picked).",
-                'can_force' => true,
-                'picked_count' => $pickedCount,
-                'remaining' => $remaining
+                'error' => "Cannot start match: Teams have not been drawn yet. Admin must select teams first.",
+                'can_force' => true
             ]);
             return;
         }

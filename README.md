@@ -1,83 +1,125 @@
-# ⚽ Turf Teams - Mobile-First Team Selection Web App
+# ⚽ Turf Teams - Balanced Squad Selection & Matchday Operations
 
-**Turf Teams** is a mobile-first web app designed for 18 friends picking sides for a weekend football match so the two teams (**Runda FC** and **Makongeni FC**) are automatically balanced in skill.
+**Turf Teams** is a mobile-first web app designed for weekend football matches. Players no longer choose their own sides; instead, the admin clicks **"Select Teams"** and the system randomly and fairly assigns all 18 players into **Runda FC** and **Makongeni FC**, keeping the skill balance strictly fair (**4 Skilled + 5 Regular** on each squad).
 
 Built with **PHP (no framework)**, **MySQL (InnoDB with row-level locking)**, and **vanilla HTML/CSS/JavaScript**, designed to run on **XAMPP** (`htdocs/turf-teams`).
 
 ---
 
-## 🏆 Key Features & Rules
+## 🏆 New Matchday Flow
 
-1. **Two Teams**:
-   - **Runda FC** (Emerald Pitch Green theme)
-   - **Makongeni FC** (Electric Royal Blue theme)
-2. **Skill Balancing & Hard Caps**:
-   - 18 players total: **8 Skilled** and **10 Regular**.
-   - Each team ends up with **4 Skilled + 5 Regular** players (9 players per team).
-   - Hard caps are strictly enforced: once a team reaches 4 Skilled players, Skilled players can no longer choose it; once a team reaches 5 Regular players, Regular players can no longer choose it.
-   - If one team's slots are full for a player's tier, only the remaining team is selectable and the UI auto-highlights their single remaining option.
-3. **Player Privacy**:
-   - Players **never** see anyone's Skilled/Regular tier.
-   - Players only see remaining slot counts relevant to their own tier (e.g., *"3 spots left for you"*). Tier badges are admin-only.
-4. **Single-Choice Permanence**:
-   - Each player gets a personalized link containing a random secure token (e.g. `/pick.php?t=8f3a9c...`).
-   - No logins or passwords for players.
-   - Choices are locked permanently once made ("*You are on Runda FC*"). Only the admin can reset a pick.
-5. **Race-Condition Safe**:
-   - Uses an ACID MySQL transaction with InnoDB row-level locking (`SELECT ... FOR UPDATE` on both team and player rows) so two players picking at the exact same millisecond can never exceed the tier caps.
-6. **5-Second Real-Time Sync**:
-   - Both the player screen and the admin dashboard poll every 5 seconds to update team rosters live without page reloads.
-7. **Live Match Scoreboard & Goal Tracking**:
-   - **3 Match States**: `setup` (picking & pre-game) -> `live` (match running) -> `finished` (full-time results).
-   - **18-Player Start Guard**: "Start Match" is disabled both on the client and enforced on the server until all 18 players have joined a team.
-   - **Auto-Lock on Kickoff**: Starting the match automatically locks player picking to prevent mid-game team swaps.
-   - **Server-Time Synced Clock**: Clock calculates elapsed time directly from the server timestamp, keeping all phones in sync down to the second.
-   - **Tap-to-Record Goals (Admin)**: Tap any player card on the live admin screen to log a Goal (+1 for their team) or Own Goal (+1 for opponent, marked `(OG)`).
-   - **Undo, Edit & Delete**: Easily undo the last goal, edit a goal's minute/second, or delete an accidental entry with dynamic score recalculation.
-   - **Live Goal Feed & Flash Animation**: Updates every 3s on player pages (`pick.php`) with score pulse animation when a goal is scored.
-   - **Full-Time Results & WhatsApp Export**: Championship result banner, 2-column scorer breakdown, Golden Boot top scorer highlight, and one-click WhatsApp summary formatting.
-   - **Reset Match vs Reset Everything**: Admin can reset the match scoreboard for a new game while keeping player squads, or reset everything.
-8. **Organizer Admin Dashboard (`admin/`)**:
-   - Password-protected with bcrypt hash (`turf2026`).
-   - Add, edit, and delete players with live counters: *"Skilled 8/8, Regular 10/10, Total 18/18"*.
-   - One-click **"Copy Link"** and **"Share on WhatsApp"** button (prefilled: `Hey [name], pick your side for Saturday: [link]`).
-   - **"Copy All Player Links"** button.
-   - Live side-by-side match boards with tier badges.
-   - Controls: reset individual player picks, reset all picks, and a **"Lock Picking"** toggle.
-   - **"Export Squad to WhatsApp"** clean formatted markdown block ready for group posting.
+The application follows a streamlined matchday flow:
+
+```
+[1. Manage Roster]  -->  [2. Select Teams (Draw)]  -->  [3. Share Passes]  -->  [4. Players See Team]  -->  [5. Start Match]  -->  [6. Record Goals]  -->  [7. End Match]
+  18 Players total         4 Skilled + 5 Regular           Personal Token         Reveal animation            Live server timer        Tap scorer/OG            MOTM & Ballon d'Or
+  (8 Skilled, 10 Regular)  Fisher-Yates random draw        WhatsApp links         Names only (no tiers)       Locks team redraws       Auto minute sync         Match History
+```
+
+1. **Add / Review Players**:
+   - Exactly 18 players: **8 Skilled** and **10 Regular**.
+   - Admin manages names and skill tiers from the dashboard.
+2. **Select Teams (The Draw)**:
+   - Admin clicks the prominent **"Select Teams"** button.
+   - Server runs an unbiased Fisher-Yates shuffle with cryptographic `random_int()` inside a single database transaction.
+   - Guarantees exactly **4 Skilled + 5 Regular** (9 players total) on Runda FC and Makongeni FC every single time.
+   - Includes a 5-second reveal animation modal (with skip option) showing players drawn into columns.
+3. **Share Links**:
+   - Each player has a unique, secure link (e.g. `/pick.php?t=...`).
+   - Admin shares links via WhatsApp individually or uses **"Copy All Player Passes"**.
+4. **Players See Their Team**:
+   - **Before the Draw**: Friendly waiting screen (*"Teams have not been drawn yet. Check back soon"*) with subtle animated pulse, auto-checking every 5 seconds.
+   - **After the Draw**: Exciting reveal screen showing *"You are on Runda FC"* (or Makongeni FC) in team colors, followed by full squad lists (names only, **no skill tier badges are ever revealed to players**) and the live match scoreboard.
+   - **Self-Picking Removed**: Team-selection buttons and slot-count badges have been removed. Calling `api.php?action=pick` directly is permanently rejected with HTTP 403 Forbidden.
+5. **Post-Draw Controls (Admin in Setup State)**:
+   - **Redraw Teams**: Clears assignments and runs a fresh balanced draw with the same 4 Skilled + 5 Regular rules. Tracks redraw count (*"Redraw Teams (3)"*).
+   - **Swap Two Players**: Admin can exchange two players between teams, but **strictly within the same tier** (Skilled ↔ Skilled, Regular ↔ Regular). Server validates and blocks any cross-tier swaps.
+   - **Reset Teams**: Clears team assignments and returns all player passes back to the waiting screen.
+   - **Copy Teams for WhatsApp**: Outputs a clean, ready-to-paste text block (e.g. `Runda FC: Jimmy, Jensen... \nMakongeni FC: Oliver, Eddie...`).
+   - **Lock on Player Edits**: Adding, editing, or deleting players is automatically blocked once teams are drawn until teams are reset.
+6. **Start Match (`live`)**:
+   - Enabled only after teams have been drawn.
+   - Starting the match locks team assignments; Redraw and Swap are disabled once the match is live.
+   - Server timestamp syncs the live clock (`MM:SS`) across all devices.
+7. **Record Goals**:
+   - Admin taps player card to log Goal (+1) or Own Goal (+1 for opponent).
+   - Real-time score updates and goal feed with minute/second tracking.
+8. **End Match (`finished`)**:
+   - Freezes match clock and presents the full-time results banner, top scorer, and Ballon d'Or / MOTM Hall of Fame archives.
 
 ---
 
-## 📁 Architecture ("One File Per Concern")
+## 🎲 Draw Algorithm & Fairness
+
+- **Skilled Pool**: 8 Skilled players shuffled using unbiased Fisher-Yates with `random_int(0, $i)`.
+- **Regular Pool**: 10 Regular players shuffled using the same unbiased Fisher-Yates algorithm.
+- **Fair Allocation**: A coin flip (`random_int(0, 1)`) determines which team receives which half.
+- **ACID Transaction**: Executed in a single database transaction with row locks (`FOR UPDATE`). Re-checks match state and draw state so double-clicks cannot run duplicate draws.
+
+---
+
+## 🧪 Quick Test Checklist
+
+To verify the balanced draw engine, player privacy, and match flow:
+
+1. **Run Balanced Draw 20x Test Suite**:
+   ```powershell
+   C:\xampp\php\php.exe tests\test_draw_system.php
+   ```
+   *Confirms 20 consecutive random draws, verifying that EVERY single draw produces exactly 4 Skilled + 5 Regular per team, tests same-tier swap vs cross-tier rejection, reset teams, and live match locks (21/21 PASS).*
+
+2. **Run Player API & Privacy Test Suite**:
+   ```powershell
+   C:\xampp\php\php.exe tests\test_player_api.php
+   ```
+   *Confirms that `api.php?action=pick` returns HTTP 403 Forbidden, and that player tiers are NEVER leaked to the player client (7/7 PASS).*
+
+3. **Run Live Scoreboard Test Suite**:
+   ```powershell
+   C:\xampp\php\php.exe tests\test_match.php
+   ```
+   *Confirms 48 integration tests for start match, timer, goal recording, own goals, undo, delete, and match resets (48/48 PASS).*
+
+4. **Run Match History & Ballon d'Or Test Suite**:
+   ```powershell
+   C:\xampp\php\php.exe tests\test_match_history.php
+   ```
+   *Confirms 22 integration tests for match archiving, top scorers, and MOTM awards (22/22 PASS).*
+
+---
+
+## 📁 Architecture
 
 ```text
 turf-teams/
-├── config.php                  # Database credentials, rival pairs, admin hash, team cap constants
+├── config.php                  # Database connection, draw engine (Fisher-Yates, swap, reset), caps
 ├── db.php                      # PDO singleton connection helper with auto-table sync & UTF8mb4
-├── schema.sql                  # Complete database schema + seed data (teams, players, match_state, goals)
-├── migration.sql               # Incremental migration SQL for phpMyAdmin (match_state & goals tables)
-├── index.php                   # Welcome page with player token jump & admin link
-├── pick.php                    # Mobile-first player selection & live scoreboard page
-├── api.php                     # Public player API (live status polling & race-safe atomic pick)
+├── schema.sql                  # Complete database schema + seed data (18 players: 8 Skilled, 10 Regular)
+├── migration.sql               # Incremental migration SQL for phpMyAdmin (draw settings & 18-player seed)
+├── index.php                   # Welcome page with player pass jump & admin link
+├── pick.php                    # Mobile-first player pass (waiting screen, reveal banner, live scoreboard)
+├── api.php                     # Player API (status polling; self-pick blocked with HTTP 403)
 ├── api/
-│   └── match_state.php         # Dedicated match API (public state polling & admin match lifecycle/goals)
+│   ├── match_state.php         # Dedicated match API (public state polling & admin match lifecycle/goals)
+│   └── match_history.php       # Ballon d'Or & match history records API
 ├── admin/
-│   ├── index.php               # Admin dashboard & live match control center
-│   └── api.php                 # Admin API (auth, CRUD, reset, lock toggle, custom base URL)
+│   ├── index.php               # Admin dashboard, Select Teams hero, draw reveal modal, live match board
+│   └── api.php                 # Admin API (draw, redraw, swap, reset, CRUD, auth)
 ├── assets/
 │   ├── css/
-│   │   └── style.css           # Pitch-green dark theme, live clock, score flash, tap cards, modals
+│   │   └── style.css           # Pitch-green/pure black theme, waiting pulse, reveal glow, scoreboard
 │   └── js/
-│       ├── app.js              # Player frontend (squad picking, modal, rival rules)
+│       ├── app.js              # Player frontend (5s polling, waiting screen, team reveal)
 │       ├── match.js            # Live scoreboard client module (3s polling, clock sync, goal feed)
-│       ├── admin.js            # Admin dashboard frontend (roster management, WhatsApp export)
-│       └── admin_match.js      # Admin live match manager (tap-to-record goals, undo, edit, lifecycle)
+│       ├── admin.js            # Admin dashboard (Select Teams, Redraw, Swap modal, WhatsApp export)
+│       ├── admin_match.js      # Admin live match manager (tap goals, undo, edit, match lifecycle)
+│       └── history.js          # Ballon d'Or & match archives UI
 ├── tests/
-│   ├── test_suite.php          # 27 automated integration tests for caps, privacy, and CRUD
-│   ├── test_concurrency.php    # Concurrency test simulating simultaneous row-locked picks
-│   ├── test_rivals.php         # 17 tests validating head-to-head skilled rival matchups
-│   └── test_match.php          # 48 tests validating live match lifecycle, timer, goals & reset
-└── README.md                   # Setup guide and instructions
+│   ├── test_draw_system.php    # 21 tests: 20x balanced draw, same-tier swap, security
+│   ├── test_player_api.php     # 7 tests: 403 pick block & player tier privacy verification
+│   ├── test_match.php          # 48 tests: match lifecycle, clock sync, goal management
+│   └── test_match_history.php  # 22 tests: Ballon d'Or archives and MOTM
+└── README.md                   # Setup guide, new flow documentation, and test checklist
 ```
 
 ---

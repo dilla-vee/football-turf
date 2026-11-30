@@ -51,35 +51,47 @@ $token = trim($_GET['t'] ?? '');
 
         <!-- Main Player App View -->
         <main id="appView" style="display:none;">
-            <!-- Live Match Scoreboard & Goal Feed Container -->
-            <div id="matchScoreboardContainer"></div>
-
             <!-- Player Identification Card -->
-            <section class="player-welcome-card">
+            <section class="player-welcome-card" style="margin-bottom:1.5rem;">
                 <span class="welcome-label">Player Pass</span>
                 <div class="player-name-display" id="playerNameDisplay">Loading...</div>
-                <div class="welcome-instruction">Choose your squad below. Each team must be balanced in skill.</div>
             </section>
 
-            <!-- Global Picking Locked Alert -->
-            <div class="picking-closed-alert" id="pickingClosedAlert" style="display:none;">
-                <span class="closed-alert-icon" id="closedAlertIcon"></span>
-                <span>Team selection is currently closed by the match organizer.</span>
-            </div>
-
-            <!-- Locked Confirmation State (Shows when player has already picked) -->
-            <section class="locked-status-banner" id="lockedBanner" style="display:none;">
-                <div class="locked-icon" id="lockedIconBox"></div>
-                <div class="locked-details">
-                    <div class="locked-tagline">Squad Locked</div>
-                    <div class="locked-team-name" id="lockedTeamName">Team Name</div>
-                    <div class="locked-subtext" id="lockedSubtext">Your choice is confirmed. Only the admin can reset your pick.</div>
+            <!-- State 1: Before the Draw (Waiting Screen) -->
+            <section id="waitingSection" class="admin-card" style="display:none; text-align:center; padding:2.5rem 1.25rem; margin-bottom:1.5rem; border:1px solid var(--border-pitch);">
+                <div style="display:flex; justify-content:center; align-items:center; margin-bottom:1.25rem;">
+                    <div class="waiting-pulse-dot"></div>
+                </div>
+                <h2 style="font-size:1.3rem; font-weight:800; color:var(--text-primary); margin:0 0 0.5rem 0; letter-spacing:-0.02em;">
+                    Teams have not been drawn yet
+                </h2>
+                <p style="color:var(--text-secondary); font-size:0.92rem; max-width:380px; margin:0 auto 1.25rem; line-height:1.5;">
+                    The match organizer will draw balanced squads shortly. Check back soon.
+                </p>
+                <div class="polling-status" style="justify-content:center; margin:0;">
+                    <span class="poll-dot"></span>
+                    <span>Auto-checking every 5 seconds</span>
                 </div>
             </section>
 
-            <!-- Teams Selection Grid -->
-            <section class="teams-grid" id="teamsGrid">
-                <!-- Injected dynamically via assets/js/app.js -->
+            <!-- State 2: After the Draw (Reveal Screen) -->
+            <section id="revealedSection" style="display:none;">
+                <!-- Reveal Banner: "You are on Runda FC" -->
+                <div id="revealBanner" class="reveal-banner">
+                    <span style="font-size:0.8rem; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:var(--text-secondary);">Your Assigned Squad</span>
+                    <h2 class="reveal-team-title" id="revealTeamName">Runda FC</h2>
+                    <p style="color:var(--text-secondary); font-size:0.85rem; margin:0.35rem 0 0 0;" id="revealSubtext">
+                        Balanced draw confirmed. See your full squad below!
+                    </p>
+                </div>
+
+                <!-- Squads Grid: Both Full Team Lists (Names Only) -->
+                <div class="teams-grid" id="teamsGrid" style="margin-bottom:1.5rem;">
+                    <!-- Injected dynamically via assets/js/app.js -->
+                </div>
+
+                <!-- Live Match Scoreboard & Goal Feed Container -->
+                <div id="matchScoreboardContainer" style="margin-bottom:1.5rem;"></div>
             </section>
 
             <!-- Live Auto-refresh Indicator -->
@@ -103,21 +115,6 @@ $token = trim($_GET['t'] ?? '');
         </main>
     </div>
 
-    <!-- Confirmation Modal Dialog -->
-    <div class="modal-overlay" id="modalOverlay" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-        <div class="modal-box">
-            <div class="modal-icon" id="modalIconBox"></div>
-            <h3 class="modal-title" id="modalTitle">Confirm Selection</h3>
-            <div class="modal-body" id="modalBody">
-                Are you sure you want to lock in your squad?
-            </div>
-            <div class="modal-actions">
-                <button type="button" class="modal-btn modal-btn-cancel" id="modalBtnCancel">Cancel</button>
-                <button type="button" class="modal-btn modal-btn-confirm" id="modalBtnConfirm">Confirm Squad</button>
-            </div>
-        </div>
-    </div>
-
     <!-- Application Scripts -->
     <script src="assets/js/match.js"></script>
     <script src="assets/js/app.js"></script>
@@ -127,10 +124,6 @@ $token = trim($_GET['t'] ?? '');
             if (window.TurfIcons) {
                 const errBox = document.getElementById('errorIconBox');
                 if (errBox) errBox.innerHTML = TurfIcons.icon('alert', { width: 48, height: 48 });
-                const modalBox = document.getElementById('modalIconBox');
-                if (modalBox) modalBox.innerHTML = TurfIcons.icon('shield', { width: 48, height: 48, class: 'text-brand' });
-                const alertClosedBox = document.getElementById('closedAlertIcon');
-                if (alertClosedBox) alertClosedBox.innerHTML = TurfIcons.icon('lock', { width: 18, height: 18 });
                 const hofIconBox = document.getElementById('playerHofIcon');
                 if (hofIconBox) hofIconBox.innerHTML = TurfIcons.icon('trophy', { width: 18, height: 18 });
             }

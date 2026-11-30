@@ -37,7 +37,18 @@ CREATE TABLE IF NOT EXISTS `goals` (
 INSERT IGNORE INTO `settings` (`setting_key`, `setting_value`) VALUES ('team_mode', '2_teams');
 INSERT IGNORE INTO `teams` (`id`, `name`) VALUES (3, 'Parklands FC');
 
--- 3. Match History & Ballon d'Or Archives
+-- 3. Draw Engine Settings (Select Teams, Redraw, and Swap Support)
+INSERT IGNORE INTO `settings` (`setting_key`, `setting_value`) VALUES ('teams_drawn', '0');
+INSERT IGNORE INTO `settings` (`setting_key`, `setting_value`) VALUES ('drawn_at', '');
+INSERT IGNORE INTO `settings` (`setting_key`, `setting_value`) VALUES ('redraw_count', '0');
+
+-- 4. Standard 18-Player Squad Balance (8 Skilled, 10 Regular)
+-- Update Otis (#9) and Maina (#13) to regular tier
+UPDATE `players` SET `tier` = 'regular' WHERE `id` IN (9, 13);
+-- Delete player 19 (Demicko) to ensure exactly 18 players
+DELETE FROM `players` WHERE `id` = 19;
+
+-- 5. Match History & Ballon d'Or Archives
 CREATE TABLE IF NOT EXISTS `match_history` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `match_code` VARCHAR(32) NOT NULL,

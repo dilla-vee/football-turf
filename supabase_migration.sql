@@ -4,8 +4,9 @@
 -- Safe to run on top of your existing Supabase database!
 -- ============================================================================
 
--- 1. Ensure Otis and Maina are tier 'skilled' per the official match sheet
-UPDATE players SET tier = 'skilled' WHERE LOWER(name) IN ('otis', 'maina');
+-- 1. Standard 18-Player Squad Balance: 8 Skilled, 10 Regular
+UPDATE players SET tier = 'regular' WHERE LOWER(name) IN ('otis', 'maina');
+DELETE FROM players WHERE LOWER(name) = 'demicko' OR id = 19;
 
 -- 2. Create Match State Table (if not exists)
 CREATE TABLE IF NOT EXISTS match_state (
@@ -37,9 +38,21 @@ CREATE INDEX IF NOT EXISTS idx_goals_team ON goals(team_id);
 CREATE INDEX IF NOT EXISTS idx_goals_player ON goals(player_id);
 CREATE INDEX IF NOT EXISTS idx_goals_created ON goals(created_at);
 
--- 4. Ensure Team 3 exists and team_mode setting exists
+-- 4. Ensure Team 3 exists, team_mode setting exists, and draw settings exist
 INSERT INTO settings (setting_key, setting_value) 
 VALUES ('team_mode', '2_teams')
+ON CONFLICT (setting_key) DO NOTHING;
+
+INSERT INTO settings (setting_key, setting_value) 
+VALUES ('teams_drawn', '0')
+ON CONFLICT (setting_key) DO NOTHING;
+
+INSERT INTO settings (setting_key, setting_value) 
+VALUES ('drawn_at', '')
+ON CONFLICT (setting_key) DO NOTHING;
+
+INSERT INTO settings (setting_key, setting_value) 
+VALUES ('redraw_count', '0')
 ON CONFLICT (setting_key) DO NOTHING;
 
 INSERT INTO teams (id, name)

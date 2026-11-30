@@ -89,11 +89,11 @@ if (!empty($databaseUrl)) {
 
 define('DB_CHARSET', 'utf8mb4');
 
-// Default Team Balance Rules (2 Teams Mode)
-define('MAX_SKILLED_PER_TEAM', 5);
+// Default Team Balance Rules (2 Teams Balanced Mode: 4 Skilled + 5 Regular per team = 18 players)
+define('MAX_SKILLED_PER_TEAM', 4);
 define('MAX_REGULAR_PER_TEAM', 5);
-define('TOTAL_PLAYERS_PER_TEAM', 10);
-define('TOTAL_PLAYERS_ALLOWED', 20);
+define('TOTAL_PLAYERS_PER_TEAM', 9);
+define('TOTAL_PLAYERS_ALLOWED', 18);
 
 /**
  * Get active team mode ('2_teams' or '3_teams').
@@ -111,8 +111,8 @@ function getTeamMode(PDO $pdo, bool $refresh = false): string {
 
 /**
  * Get capacity parameters based on active match mode:
- * - 2 Teams: 2 squads of 9-10 (5 skilled max, 5 regular max)
- * - 3 Teams: 3 squads of 6 (4 skilled max, 3 regular max)
+ * - 2 Teams: 2 squads of 9 (4 skilled, 5 regular = 18 total)
+ * - 3 Teams: 3 squads of 6 (4 skilled max, 3 regular max = 18 total)
  */
 function getTeamCaps(string $teamMode): array {
     if ($teamMode === '3_teams') {
@@ -128,8 +128,8 @@ function getTeamCaps(string $teamMode): array {
     return [
         'mode' => '2_teams',
         'team_count' => 2,
-        'max_team_size' => 10,
-        'max_skilled_per_team' => 5,
+        'max_team_size' => 9,
+        'max_skilled_per_team' => 4,
         'max_regular_per_team' => 5,
         'total_target' => 18
     ];
@@ -255,6 +255,343 @@ function ensureMatchHistoryTables(PDO $pdo): void {
         }
     } catch (Throwable $e) {
         // Non-blocking fallback
+    }
+}
+
+/**
+ * Auto-ensures database supports draw engine settings.
+ */
+function ensureDrawSettings(PDO $pdo): void {
+    static $ensured = false;
+    if ($ensured) return;
+    $ensured = true;
+
+    try {
+        $settings = [
+            'teams_drawn'  => '0',
+            'drawn_at'     => '',
+            'redraw_count' => '0',
+        ];
+        foreach ($settings as $key => $defaultVal) {
+            $stmt = $pdo->prepare("SELECT COUNT(*) FROM settings WHERE setting_key = ?");
+            $stmt->execute([$key]);
+            if ((int)$stmt->fetchColumn() === 0) {
+                $ins = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)");
+                $ins->execute([$key, $defaultVal]);
+            }
+        }
+    } catch (Throwable $e) {
+        // Non-blocking fallback
+    }
+}
+
+/**
+ * Returns current draw state from database.
+ */
+function getDrawState(PDO $pdo): array {
+    ensureDrawSettings($pdo);
+    try {
+        $stmt = $pdo->query("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('teams_drawn', 'drawn_at', 'redraw_count')");
+        $rows = $stmt ? ($stmt->fetchAll(PDO::FETCH_KEY_PAIR) ?: []) : [];
+        return [
+            'teams_drawn'  => (($rows['teams_drawn'] ?? '0') === '1'),
+            'drawn_at'     => !empty($rows['drawn_at']) ? $rows['drawn_at'] : null,
+            'redraw_count' => (int)($rows['redraw_count'] ?? 0),
+        ];
+    } catch (Throwable $e) {
+        return [
+            'teams_drawn'  => false,
+            'drawn_at'     => null,
+            'redraw_count' => 0,
+        ];
+    }
+}
+
+/**
+ * Checks whether "Select Teams" draw can be executed.
+ * Enabled only when:
+ * 1. Exactly 18 players in total
+ * 2. Exactly 8 Skilled and 10 Regular players
+ * 3. Match state is 'setup' (not live or finished)
+ * 4. Teams have not already been drawn
+ */
+function canDrawTeams(PDO $pdo, string &$reason = ''): bool {
+    ensureDrawSettings($pdo);
+
+    // 1. Check match state
+    try {
+        $stateStmt = $pdo->query("SELECT state FROM match_state WHERE id = 1 LIMIT 1");
+        $matchState = $stateStmt ? ($stateStmt->fetchColumn() ?: 'setup') : 'setup';
+        if ($matchState !== 'setup') {
+            $reason = "Match is currently {$matchState}. Teams cannot be drawn while match is live or finished.";
+            return false;
+        }
+    } catch (Throwable $e) {
+        // Assume setup
+    }
+
+    // 2. Check if already drawn
+    $drawState = getDrawState($pdo);
+    if ($drawState['teams_drawn']) {
+        $reason = "Teams have already been drawn. Use 'Redraw Teams' if a fresh draw is needed.";
+        return false;
+    }
+
+    // 3. Check player counts
+    $skilledCount = (int)$pdo->query("SELECT COUNT(*) FROM players WHERE tier = 'skilled'")->fetchColumn();
+    $regularCount = (int)$pdo->query("SELECT COUNT(*) FROM players WHERE tier = 'regular'")->fetchColumn();
+    $totalCount = $skilledCount + $regularCount;
+
+    if ($skilledCount !== 8 || $regularCount !== 10 || $totalCount !== 18) {
+        $reason = "Need 8 Skilled and 10 Regular players (Current: {$skilledCount} Skilled, {$regularCount} Regular, {$totalCount} Total).";
+        return false;
+    }
+
+    $reason = '';
+    return true;
+}
+
+/**
+ * Unbiased Fisher-Yates shuffle using cryptographically secure random_int().
+ */
+function fisherYatesShuffle(array &$items): void {
+    $count = count($items);
+    for ($i = $count - 1; $i > 0; $i--) {
+        $j = random_int(0, $i);
+        $temp = $items[$i];
+        $items[$i] = $items[$j];
+        $items[$j] = $temp;
+    }
+}
+
+/**
+ * Executes balanced random draw inside a single ACID database transaction.
+ * Balanced algorithm:
+ * - 8 Skilled players shuffled via Fisher-Yates with random_int -> 4 to each team.
+ * - 10 Regular players shuffled via Fisher-Yates with random_int -> 5 to each team.
+ * - Coin flip (random_int(0,1)) determines which team gets which half.
+ * Re-checks conditions inside transaction with row-level locks so double-clicks cannot run twice.
+ */
+function performTeamDraw(PDO $pdo, bool $isRedraw = false): array {
+    ensureDrawSettings($pdo);
+    $pdo->beginTransaction();
+
+    try {
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $lockClause = ($driver === 'sqlite') ? '' : 'FOR UPDATE';
+
+        // 1. Verify match state
+        $stateStmt = $pdo->query("SELECT state FROM match_state WHERE id = 1 {$lockClause}");
+        $matchState = $stateStmt ? ($stateStmt->fetchColumn() ?: 'setup') : 'setup';
+        if ($matchState !== 'setup') {
+            throw new RuntimeException("Match is currently {$matchState}. Teams can only be drawn in 'setup' state.");
+        }
+
+        // 2. Verify draw state
+        if (!$isRedraw) {
+            $drawStmt = $pdo->query("SELECT setting_value FROM settings WHERE setting_key = 'teams_drawn' {$lockClause}");
+            $isDrawn = ($drawStmt ? $drawStmt->fetchColumn() : '0') === '1';
+            if ($isDrawn) {
+                throw new RuntimeException("Teams have already been drawn. Please use Redraw if you want to draw again.");
+            }
+        }
+
+        // 3. Fetch and verify player counts
+        $skilledStmt = $pdo->query("SELECT id, name, tier FROM players WHERE tier = 'skilled' ORDER BY id ASC");
+        $skilled = $skilledStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $regularStmt = $pdo->query("SELECT id, name, tier FROM players WHERE tier = 'regular' ORDER BY id ASC");
+        $regular = $regularStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        if (count($skilled) !== 8 || count($regular) !== 10) {
+            throw new RuntimeException("Draw requires exactly 18 players: 8 Skilled and 10 Regular. Found " . count($skilled) . " Skilled and " . count($regular) . " Regular.");
+        }
+
+        // 4. Fetch the two teams (Runda FC and Makongeni FC)
+        $teamsStmt = $pdo->query("SELECT id, name FROM teams ORDER BY id ASC LIMIT 2");
+        $teams = $teamsStmt->fetchAll(PDO::FETCH_ASSOC);
+        if (count($teams) < 2) {
+            throw new RuntimeException("Expected at least 2 teams in the database.");
+        }
+        $team1 = $teams[0];
+        $team2 = $teams[1];
+
+        // 5. Fisher-Yates unbiased shuffle
+        fisherYatesShuffle($skilled);
+        fisherYatesShuffle($regular);
+
+        // 6. Coin flip: randomly assign which team gets which half
+        $team1GetsFirst = (random_int(0, 1) === 1);
+
+        $team1Skilled = $team1GetsFirst ? array_slice($skilled, 0, 4) : array_slice($skilled, 4, 4);
+        $team2Skilled = $team1GetsFirst ? array_slice($skilled, 4, 4) : array_slice($skilled, 0, 4);
+
+        $team1Regular = $team1GetsFirst ? array_slice($regular, 0, 5) : array_slice($regular, 5, 5);
+        $team2Regular = $team1GetsFirst ? array_slice($regular, 5, 5) : array_slice($regular, 0, 5);
+
+        $team1Squad = array_merge($team1Skilled, $team1Regular);
+        $team2Squad = array_merge($team2Skilled, $team2Regular);
+
+        // 7. Update players table inside transaction
+        $now = date('Y-m-d H:i:s');
+        $updPlayer = $pdo->prepare("UPDATE players SET team_id = ?, picked_at = ? WHERE id = ?");
+
+        foreach ($team1Squad as $p) {
+            $updPlayer->execute([(int)$team1['id'], $now, (int)$p['id']]);
+        }
+        foreach ($team2Squad as $p) {
+            $updPlayer->execute([(int)$team2['id'], $now, (int)$p['id']]);
+        }
+
+        // 8. Update settings table
+        $drawnAtStr = date('Y-m-d H:i:s');
+        $updSettings = $pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = ?");
+        $updSettings->execute(['1', 'teams_drawn']);
+        $updSettings->execute([$drawnAtStr, 'drawn_at']);
+
+        // Redraw count increment
+        $redrawStmt = $pdo->query("SELECT setting_value FROM settings WHERE setting_key = 'redraw_count'");
+        $currentRedraw = (int)($redrawStmt ? $redrawStmt->fetchColumn() : 0);
+        $newRedrawCount = $isRedraw ? ($currentRedraw + 1) : 0;
+        $updSettings->execute([(string)$newRedrawCount, 'redraw_count']);
+
+        $pdo->commit();
+
+        return [
+            'success' => true,
+            'is_redraw' => $isRedraw,
+            'redraw_count' => $newRedrawCount,
+            'drawn_at' => $drawnAtStr,
+            'teams' => [
+                [
+                    'id' => (int)$team1['id'],
+                    'name' => $team1['name'],
+                    'skilled' => array_column($team1Skilled, 'name'),
+                    'regular' => array_column($team1Regular, 'name'),
+                    'total' => count($team1Squad)
+                ],
+                [
+                    'id' => (int)$team2['id'],
+                    'name' => $team2['name'],
+                    'skilled' => array_column($team2Skilled, 'name'),
+                    'regular' => array_column($team2Regular, 'name'),
+                    'total' => count($team2Squad)
+                ]
+            ]
+        ];
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
+/**
+ * Swaps two players between opposing teams, strictly enforcing same-tier exchange.
+ */
+function performSwapPlayers(PDO $pdo, int $player1Id, int $player2Id): array {
+    ensureDrawSettings($pdo);
+    $pdo->beginTransaction();
+
+    try {
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $lockClause = ($driver === 'sqlite') ? '' : 'FOR UPDATE';
+
+        // 1. Match state check
+        $stateStmt = $pdo->query("SELECT state FROM match_state WHERE id = 1 {$lockClause}");
+        $matchState = $stateStmt ? ($stateStmt->fetchColumn() ?: 'setup') : 'setup';
+        if ($matchState !== 'setup') {
+            throw new RuntimeException("Cannot swap players while match is {$matchState}. Swapping is only allowed before match starts.");
+        }
+
+        // 2. Teams drawn check
+        $drawStmt = $pdo->query("SELECT setting_value FROM settings WHERE setting_key = 'teams_drawn' {$lockClause}");
+        $isDrawn = ($drawStmt ? $drawStmt->fetchColumn() : '0') === '1';
+        if (!$isDrawn) {
+            throw new RuntimeException("Cannot swap players: teams have not been drawn yet.");
+        }
+
+        // 3. Fetch player 1 and player 2 with locks
+        $pStmt = $pdo->prepare("SELECT id, name, tier, team_id FROM players WHERE id IN (?, ?) {$lockClause}");
+        $pStmt->execute([$player1Id, $player2Id]);
+        $players = $pStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        if (count($players) !== 2) {
+            throw new RuntimeException("Both players must exist to perform a swap.");
+        }
+
+        $p1 = ($players[0]['id'] == $player1Id) ? $players[0] : $players[1];
+        $p2 = ($players[0]['id'] == $player2Id) ? $players[0] : $players[1];
+
+        if (empty($p1['team_id']) || empty($p2['team_id'])) {
+            throw new RuntimeException("Both players must already be assigned to a team to swap.");
+        }
+
+        // 4. Validate same tier
+        if ($p1['tier'] !== $p2['tier']) {
+            throw new RuntimeException("Cannot swap {$p1['name']} ({$p1['tier']}) with {$p2['name']} ({$p2['tier']}). Players must be in the SAME tier to keep fair balance (4 Skilled + 5 Regular per team).");
+        }
+
+        // 5. Validate different teams
+        if ($p1['team_id'] === $p2['team_id']) {
+            throw new RuntimeException("Players {$p1['name']} and {$p2['name']} are already on the same team.");
+        }
+
+        // 6. Swap team_id values
+        $upd = $pdo->prepare("UPDATE players SET team_id = ? WHERE id = ?");
+        $upd->execute([(int)$p2['team_id'], (int)$p1['id']]);
+        $upd->execute([(int)$p1['team_id'], (int)$p2['id']]);
+
+        $pdo->commit();
+
+        return [
+            'success' => true,
+            'message' => "Swapped {$p1['name']} and {$p2['name']} successfully.",
+            'player1' => ['id' => (int)$p1['id'], 'name' => $p1['name'], 'tier' => $p1['tier'], 'new_team_id' => (int)$p2['team_id']],
+            'player2' => ['id' => (int)$p2['id'], 'name' => $p2['name'], 'tier' => $p2['tier'], 'new_team_id' => (int)$p1['team_id']],
+        ];
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
+/**
+ * Resets team assignments back to waiting state.
+ */
+function performResetTeams(PDO $pdo): void {
+    ensureDrawSettings($pdo);
+    $pdo->beginTransaction();
+
+    try {
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $lockClause = ($driver === 'sqlite') ? '' : 'FOR UPDATE';
+
+        // 1. Match state check
+        $stateStmt = $pdo->query("SELECT state FROM match_state WHERE id = 1 {$lockClause}");
+        $matchState = $stateStmt ? ($stateStmt->fetchColumn() ?: 'setup') : 'setup';
+        if ($matchState !== 'setup') {
+            throw new RuntimeException("Cannot reset teams while match is {$matchState}. Reset match first.");
+        }
+
+        // 2. Clear player assignments
+        $pdo->exec("UPDATE players SET team_id = NULL, picked_at = NULL");
+
+        // 3. Reset settings
+        $upd = $pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = ?");
+        $upd->execute(['0', 'teams_drawn']);
+        $upd->execute(['', 'drawn_at']);
+        $upd->execute(['0', 'redraw_count']);
+
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
     }
 }
 

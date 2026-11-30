@@ -64,6 +64,22 @@ try {
             handleResetAll($pdo);
             break;
 
+        case 'select_teams':
+            handleSelectTeams($pdo);
+            break;
+
+        case 'redraw_teams':
+            handleRedrawTeams($pdo);
+            break;
+
+        case 'swap_players':
+            handleSwapPlayers($pdo);
+            break;
+
+        case 'reset_teams':
+            handleResetTeams($pdo);
+            break;
+
         case 'toggle_lock':
             handleToggleLock($pdo);
             break;
@@ -321,17 +337,24 @@ function handleDashboardData(PDO $pdo): void {
         }
     }
 
+    $drawState = getDrawState($pdo);
+    $drawDisabledReason = '';
+    $canDraw = canDrawTeams($pdo, $drawDisabledReason);
+
     echo json_encode([
         'success' => true,
         'base_url' => $baseUrl,
         'picking_locked' => $isLocked,
         'team_mode' => $teamMode,
         'team_caps' => $caps,
+        'draw_state' => $drawState,
+        'can_draw' => $canDraw,
+        'draw_disabled_reason' => $drawDisabledReason,
         'stats' => [
             'total_players' => $totalPlayers,
-            'max_allowed' => TOTAL_PLAYERS_ALLOWED,
+            'max_allowed' => 18,
             'skilled_count' => $totalSkilled,
-            'skilled_target' => 10,
+            'skilled_target' => 8,
             'regular_count' => $totalRegular,
             'regular_target' => 10,
             'picked_count' => $totalPicked,
@@ -349,6 +372,13 @@ function handleDashboardData(PDO $pdo): void {
  * Add Player
  */
 function handleAddPlayer(PDO $pdo): void {
+    $drawState = getDrawState($pdo);
+    if ($drawState['teams_drawn']) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'Cannot add players while teams are drawn. Please reset teams first.']);
+        return;
+    }
+
     $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
     $name = trim($input['name'] ?? '');
     $tier = strtolower(trim($input['tier'] ?? ''));
@@ -383,6 +413,13 @@ function handleAddPlayer(PDO $pdo): void {
  * Edit Player
  */
 function handleEditPlayer(PDO $pdo): void {
+    $drawState = getDrawState($pdo);
+    if ($drawState['teams_drawn']) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'Cannot edit players or change tiers while teams are drawn. Please reset teams first.']);
+        return;
+    }
+
     $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
     $id = (int)($input['id'] ?? 0);
     $name = trim($input['name'] ?? '');
@@ -410,6 +447,13 @@ function handleEditPlayer(PDO $pdo): void {
  * Delete Player
  */
 function handleDeletePlayer(PDO $pdo): void {
+    $drawState = getDrawState($pdo);
+    if ($drawState['teams_drawn']) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'Cannot delete players while teams are drawn. Please reset teams first.']);
+        return;
+    }
+
     $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
     $id = (int)($input['id'] ?? 0);
 
@@ -448,13 +492,89 @@ function handleResetPlayer(PDO $pdo): void {
  * Reset ALL players' picks
  */
 function handleResetAll(PDO $pdo): void {
-    $stmt = $pdo->query("UPDATE players SET team_id = NULL, picked_at = NULL");
-    $affected = $stmt->rowCount();
-
+    performResetTeams($pdo);
     echo json_encode([
         'success' => true,
-        'message' => "All player picks have been reset ($affected picks cleared)."
+        'message' => "All player picks and team draw assignments have been reset."
     ]);
+}
+
+/**
+ * Select Teams (Draw)
+ */
+function handleSelectTeams(PDO $pdo): void {
+    $reason = '';
+    $canDraw = canDrawTeams($pdo, $reason);
+    if (!$canDraw) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => $reason]);
+        return;
+    }
+
+    try {
+        $result = performTeamDraw($pdo, false);
+        echo json_encode($result);
+    } catch (Throwable $e) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+    }
+}
+
+/**
+ * Redraw Teams
+ */
+function handleRedrawTeams(PDO $pdo): void {
+    try {
+        $stateStmt = $pdo->query("SELECT state FROM match_state WHERE id = 1 LIMIT 1");
+        $matchState = $stateStmt ? ($stateStmt->fetchColumn() ?: 'setup') : 'setup';
+        if ($matchState !== 'setup') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => "Cannot redraw teams while match is {$matchState}."]);
+            return;
+        }
+
+        $result = performTeamDraw($pdo, true);
+        echo json_encode($result);
+    } catch (Throwable $e) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+    }
+}
+
+/**
+ * Swap Two Players
+ */
+function handleSwapPlayers(PDO $pdo): void {
+    $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
+    $p1Id = (int)($input['player1_id'] ?? 0);
+    $p2Id = (int)($input['player2_id'] ?? 0);
+
+    if ($p1Id <= 0 || $p2Id <= 0 || $p1Id === $p2Id) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'Select two different players to swap.']);
+        return;
+    }
+
+    try {
+        $result = performSwapPlayers($pdo, $p1Id, $p2Id);
+        echo json_encode($result);
+    } catch (Throwable $e) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+    }
+}
+
+/**
+ * Reset Teams
+ */
+function handleResetTeams(PDO $pdo): void {
+    try {
+        performResetTeams($pdo);
+        echo json_encode(['success' => true, 'message' => 'Teams have been reset. Players can now be redrawn or edited.']);
+    } catch (Throwable $e) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+    }
 }
 
 /**

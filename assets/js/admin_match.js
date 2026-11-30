@@ -121,6 +121,7 @@
             }
 
             state.data = data;
+            window.turfMatchState = data;
             renderAdminMatch();
         } catch (err) {
             console.error('Error fetching admin match state:', err);
@@ -176,11 +177,10 @@
         const trophyIcon = window.TurfIcons ? TurfIcons.icon('trophy', { width:16, height:16 }) : '';
 
         if (isSetup) {
-            const canStart = d.can_start;
-            const remaining = d.remaining_to_pick;
-            const btnText = canStart ? `${ballIcon} Start Match` : `Start Match (${remaining} still to pick)`;
+            const isDrawn = d.draw_state ? d.draw_state.teams_drawn : d.can_start;
+            const btnText = isDrawn ? `${ballIcon} Start Match` : `Start Match (Select Teams First)`;
             actionButtonsHtml = `
-                <button type="button" id="btnAdminStartMatch" class="btn btn-primary" style="font-size:1rem;padding:0.75rem 1.5rem;display:inline-flex;align-items:center;gap:0.45rem;">
+                <button type="button" id="btnAdminStartMatch" class="btn btn-primary" style="font-size:1rem;padding:0.75rem 1.5rem;display:inline-flex;align-items:center;gap:0.45rem;${!isDrawn ? 'opacity:0.75;' : ''}">
                     ${btnText}
                 </button>
                 <button type="button" class="btn btn-outline btn-open-keyin-score" style="font-size:1rem;padding:0.75rem 1.25rem;border-color:var(--grass-light);color:var(--grass-light);font-weight:700;display:inline-flex;align-items:center;gap:0.45rem;">

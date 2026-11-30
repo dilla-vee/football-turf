@@ -92,7 +92,40 @@
         adminBoardsGrid: document.getElementById('adminBoardsGrid'),
 
         // Toast Container
-        toastContainer: document.getElementById('toastContainer')
+        toastContainer: document.getElementById('toastContainer'),
+
+        // Draw Engine UI
+        preDrawPanel: document.getElementById('preDrawPanel'),
+        postDrawPanel: document.getElementById('postDrawPanel'),
+        btnSelectTeams: document.getElementById('btnSelectTeams'),
+        drawDisabledNotice: document.getElementById('drawDisabledNotice'),
+        drawTimestampBadge: document.getElementById('drawTimestampBadge'),
+        redrawCountBadge: document.getElementById('redrawCountBadge'),
+        btnRedrawTeams: document.getElementById('btnRedrawTeams'),
+        btnOpenSwapModal: document.getElementById('btnOpenSwapModal'),
+        btnCopyWaClean: document.getElementById('btnCopyWaClean'),
+        btnResetTeams: document.getElementById('btnResetTeams'),
+
+        // Reveal Modal
+        drawRevealModalOverlay: document.getElementById('drawRevealModalOverlay'),
+        revealModalTitle: document.getElementById('revealModalTitle'),
+        revealModalStatus: document.getElementById('revealModalStatus'),
+        revealTeam1Name: document.getElementById('revealTeam1Name'),
+        revealTeam1Count: document.getElementById('revealTeam1Count'),
+        revealTeam1List: document.getElementById('revealTeam1List'),
+        revealTeam2Name: document.getElementById('revealTeam2Name'),
+        revealTeam2Count: document.getElementById('revealTeam2Count'),
+        revealTeam2List: document.getElementById('revealTeam2List'),
+        btnSkipRevealAnimation: document.getElementById('btnSkipRevealAnimation'),
+        btnCloseRevealAnimation: document.getElementById('btnCloseRevealAnimation'),
+
+        // Swap Modal
+        swapPlayersModalOverlay: document.getElementById('swapPlayersModalOverlay'),
+        swapPlayersForm: document.getElementById('swapPlayersForm'),
+        swapPlayer1Select: document.getElementById('swapPlayer1Select'),
+        swapPlayer2Select: document.getElementById('swapPlayer2Select'),
+        btnCancelSwap: document.getElementById('btnCancelSwap'),
+        btnConfirmSwap: document.getElementById('btnConfirmSwap')
     };
 
     // Initialize
@@ -197,8 +230,36 @@
             });
         }
 
+        // Draw Controls
+        if (el.btnSelectTeams) {
+            el.btnSelectTeams.addEventListener('click', handleSelectTeamsClick);
+        }
+        if (el.btnRedrawTeams) {
+            el.btnRedrawTeams.addEventListener('click', handleRedrawTeamsClick);
+        }
+        if (el.btnOpenSwapModal) {
+            el.btnOpenSwapModal.addEventListener('click', handleOpenSwapModal);
+        }
+        if (el.btnCopyWaClean) {
+            el.btnCopyWaClean.addEventListener('click', handleCopyTeamsForWhatsApp);
+        }
+        if (el.btnResetTeams) {
+            el.btnResetTeams.addEventListener('click', handleResetTeamsClick);
+        }
+        if (el.btnCancelSwap) {
+            el.btnCancelSwap.addEventListener('click', () => {
+                if (el.swapPlayersModalOverlay) el.swapPlayersModalOverlay.classList.remove('active');
+            });
+        }
+        if (el.swapPlayer1Select) {
+            el.swapPlayer1Select.addEventListener('change', handleSwapPlayer1Change);
+        }
+        if (el.swapPlayersForm) {
+            el.swapPlayersForm.addEventListener('submit', handleSwapPlayersSubmit);
+        }
+
         // Close modals on overlay backdrop tap
-        [el.adminModalOverlay, el.exportModalOverlay, el.editModalOverlay, el.editTeamNamesModalOverlay].forEach(overlay => {
+        [el.adminModalOverlay, el.exportModalOverlay, el.editModalOverlay, el.editTeamNamesModalOverlay, el.swapPlayersModalOverlay].forEach(overlay => {
             if (overlay) {
                 overlay.addEventListener('click', (e) => {
                     if (e.target === overlay) {
@@ -336,6 +397,9 @@
         if (el.statRegular) el.statRegular.textContent = `${d.stats.regular_count} / ${d.stats.regular_target}`;
         if (el.statTotal) el.statTotal.textContent = `${d.stats.total_players} / ${caps.total_target}`;
         if (el.statPicked) el.statPicked.textContent = `${d.stats.picked_count} / ${d.stats.total_players}`;
+
+        // Render Draw Control Center
+        renderDrawControlCenter();
 
         // Lock Status Toggle
         if (el.lockBadge) {
@@ -498,7 +562,421 @@
         });
     }
 
-    // Switch Match Format (2 Teams vs 3 Teams)
+    // Render Draw Control Center
+    function renderDrawControlCenter() {
+        if (!state.data) return;
+        const d = state.data;
+        const draw = d.draw_state || { teams_drawn: false, drawn_at: null, redraw_count: 0 };
+        const matchState = window.turfMatchState ? window.turfMatchState.state : 'setup';
+        const isMatchActive = (matchState === 'live' || matchState === 'finished');
+
+        // Draw status counter badge
+        if (el.statPicked) {
+            el.statPicked.textContent = draw.teams_drawn ? 'Drawn' : 'Pending';
+            el.statPicked.style.color = draw.teams_drawn ? 'var(--grass-light)' : '#f87171';
+        }
+        const statDrawnDetail = document.getElementById('statDrawnDetail');
+        if (statDrawnDetail) {
+            statDrawnDetail.textContent = draw.teams_drawn 
+                ? (draw.redraw_count > 0 ? `Redrawn (${draw.redraw_count}x)` : 'Balanced Squads')
+                : 'Awaiting Draw';
+        }
+
+        if (draw.teams_drawn) {
+            if (el.preDrawPanel) el.preDrawPanel.style.display = 'none';
+            if (el.postDrawPanel) el.postDrawPanel.style.display = 'block';
+
+            if (el.drawTimestampBadge) {
+                el.drawTimestampBadge.textContent = draw.drawn_at ? `Drawn at ${draw.drawn_at}` : 'Teams Locked';
+            }
+            if (el.redrawCountBadge) {
+                el.redrawCountBadge.textContent = `Redraws: ${draw.redraw_count || 0}`;
+            }
+
+            // Disable redraw/swap/reset if match is live or finished
+            if (el.btnRedrawTeams) {
+                el.btnRedrawTeams.disabled = isMatchActive;
+                el.btnRedrawTeams.style.opacity = isMatchActive ? '0.5' : '1';
+                el.btnRedrawTeams.title = isMatchActive ? 'Cannot redraw while match is live or finished' : 'Redraw teams';
+            }
+            if (el.btnOpenSwapModal) {
+                el.btnOpenSwapModal.disabled = isMatchActive;
+                el.btnOpenSwapModal.style.opacity = isMatchActive ? '0.5' : '1';
+                el.btnOpenSwapModal.title = isMatchActive ? 'Cannot swap players while match is live or finished' : 'Swap two players';
+            }
+            if (el.btnResetTeams) {
+                el.btnResetTeams.disabled = isMatchActive;
+                el.btnResetTeams.style.opacity = isMatchActive ? '0.5' : '1';
+                el.btnResetTeams.title = isMatchActive ? 'Cannot reset while match is live or finished' : 'Reset teams to waiting state';
+            }
+        } else {
+            if (el.postDrawPanel) el.postDrawPanel.style.display = 'none';
+            if (el.preDrawPanel) el.preDrawPanel.style.display = 'block';
+
+            if (el.btnSelectTeams) {
+                const canDraw = d.can_draw;
+                el.btnSelectTeams.disabled = !canDraw || isMatchActive;
+                if (!canDraw) {
+                    el.btnSelectTeams.style.opacity = '0.55';
+                    el.btnSelectTeams.style.cursor = 'not-allowed';
+                    if (el.drawDisabledNotice) {
+                        el.drawDisabledNotice.textContent = d.draw_disabled_reason || 'Need 8 Skilled and 10 Regular players';
+                        el.drawDisabledNotice.style.display = 'block';
+                    }
+                } else if (isMatchActive) {
+                    el.btnSelectTeams.style.opacity = '0.55';
+                    el.btnSelectTeams.style.cursor = 'not-allowed';
+                    if (el.drawDisabledNotice) {
+                        el.drawDisabledNotice.textContent = 'Match is already live or finished.';
+                        el.drawDisabledNotice.style.display = 'block';
+                    }
+                } else {
+                    el.btnSelectTeams.style.opacity = '1';
+                    el.btnSelectTeams.style.cursor = 'pointer';
+                    if (el.drawDisabledNotice) {
+                        el.drawDisabledNotice.style.display = 'none';
+                    }
+                }
+            }
+        }
+    }
+
+    // Select Teams Click
+    function handleSelectTeamsClick() {
+        const d = state.data;
+        if (!d || !d.can_draw) {
+            showToast(d?.draw_disabled_reason || 'Cannot draw teams yet.', 'warning');
+            return;
+        }
+
+        openAdminConfirm(
+            '🎲 Execute Balanced Team Draw?',
+            'This will shuffle all 18 players on the server using an unbiased Fisher-Yates draw and assign exactly <strong>4 Skilled + 5 Regular</strong> players to each squad.<br><br>Players will instantly see their assigned team on their personal passes.',
+            executeSelectTeams,
+            'Select Teams Now',
+            'btn-primary'
+        );
+    }
+
+    async function executeSelectTeams() {
+        closeAdminModal();
+        try {
+            const res = await fetch('api.php?action=select_teams', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const result = await res.json();
+            if (result.success) {
+                playDrawRevealAnimation(result);
+            } else {
+                showToast(result.error || 'Failed to draw teams', 'error');
+            }
+        } catch (err) {
+            showToast('Network error while drawing teams', 'error');
+        }
+    }
+
+    // Redraw Teams Click
+    function handleRedrawTeamsClick() {
+        const matchState = window.turfMatchState ? window.turfMatchState.state : 'setup';
+        if (matchState !== 'setup') {
+            showToast('Cannot redraw teams while match is live or finished.', 'warning');
+            return;
+        }
+
+        openAdminConfirm(
+            '🔄 Redraw Teams?',
+            'This will clear current squad assignments and run a fresh balanced random draw with the same 4 Skilled + 5 Regular balancing rules.',
+            executeRedrawTeams,
+            'Redraw Teams',
+            'btn-warning'
+        );
+    }
+
+    async function executeRedrawTeams() {
+        closeAdminModal();
+        try {
+            const res = await fetch('api.php?action=redraw_teams', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const result = await res.json();
+            if (result.success) {
+                playDrawRevealAnimation(result);
+            } else {
+                showToast(result.error || 'Failed to redraw teams', 'error');
+            }
+        } catch (err) {
+            showToast('Network error while redrawing teams', 'error');
+        }
+    }
+
+    // Reset Teams Click
+    function handleResetTeamsClick() {
+        const matchState = window.turfMatchState ? window.turfMatchState.state : 'setup';
+        if (matchState !== 'setup') {
+            showToast('Cannot reset teams while match is live or finished.', 'warning');
+            return;
+        }
+
+        openAdminConfirm(
+            '⚠️ Reset Teams to Waiting State?',
+            'This will clear all player squad assignments and return all player screens to the waiting state ("Teams have not been drawn yet").',
+            executeResetTeams,
+            'Reset Teams',
+            'btn-danger'
+        );
+    }
+
+    async function executeResetTeams() {
+        closeAdminModal();
+        try {
+            const res = await fetch('api.php?action=reset_teams', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const result = await res.json();
+            if (result.success) {
+                showToast(result.message, 'success');
+                await fetchDashboardData();
+            } else {
+                showToast(result.error || 'Failed to reset teams', 'error');
+            }
+        } catch (err) {
+            showToast('Network error resetting teams', 'error');
+        }
+    }
+
+    // Play Draw Reveal Animation (~5 seconds, skippable)
+    let revealTimer = null;
+    let revealCancelled = false;
+
+    function playDrawRevealAnimation(result) {
+        if (!el.drawRevealModalOverlay) {
+            fetchDashboardData();
+            return;
+        }
+
+        const teams = result.teams || [];
+        if (teams.length < 2) {
+            fetchDashboardData();
+            return;
+        }
+
+        const t1 = teams[0];
+        const t2 = teams[1];
+
+        if (el.revealTeam1Name) el.revealTeam1Name.textContent = t1.name;
+        if (el.revealTeam2Name) el.revealTeam2Name.textContent = t2.name;
+        if (el.revealTeam1Count) el.revealTeam1Count.textContent = '0/9';
+        if (el.revealTeam2Count) el.revealTeam2Count.textContent = '0/9';
+        if (el.revealTeam1List) el.revealTeam1List.innerHTML = '';
+        if (el.revealTeam2List) el.revealTeam2List.innerHTML = '';
+        if (el.revealModalTitle) el.revealModalTitle.textContent = result.is_redraw ? 'Redrawing Teams...' : 'Drawing Teams...';
+        if (el.revealModalStatus) el.revealModalStatus.textContent = 'Balancing 8 Skilled and 10 Regular players across squads';
+        if (el.btnSkipRevealAnimation) el.btnSkipRevealAnimation.style.display = 'inline-block';
+        if (el.btnCloseRevealAnimation) el.btnCloseRevealAnimation.style.display = 'none';
+
+        el.drawRevealModalOverlay.classList.add('active');
+        revealCancelled = false;
+
+        const sequence = [];
+        const t1Skilled = [...(t1.skilled || [])];
+        const t2Skilled = [...(t2.skilled || [])];
+        const t1Regular = [...(t1.regular || [])];
+        const t2Regular = [...(t2.regular || [])];
+
+        for (let i = 0; i < 4; i++) {
+            if (t1Skilled[i]) sequence.push({ team: 1, name: t1Skilled[i], tier: 'skilled' });
+            if (t2Skilled[i]) sequence.push({ team: 2, name: t2Skilled[i], tier: 'skilled' });
+        }
+        for (let i = 0; i < 5; i++) {
+            if (t1Regular[i]) sequence.push({ team: 1, name: t1Regular[i], tier: 'regular' });
+            if (t2Regular[i]) sequence.push({ team: 2, name: t2Regular[i], tier: 'regular' });
+        }
+
+        let stepIndex = 0;
+        let t1Count = 0;
+        let t2Count = 0;
+
+        function addNextPlayer() {
+            if (revealCancelled || stepIndex >= sequence.length) {
+                finishReveal();
+                return;
+            }
+
+            const item = sequence[stepIndex];
+            stepIndex++;
+
+            const li = document.createElement('li');
+            li.style.cssText = 'padding:0.35rem 0.6rem; border-radius:var(--radius-sm); font-size:0.85rem; font-weight:600; display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.04);';
+            const tierBadge = item.tier === 'skilled'
+                ? `<span class="tier-badge tier-skilled" style="font-size:0.65rem;">Skilled</span>`
+                : `<span class="tier-badge tier-regular" style="font-size:0.65rem;">Regular</span>`;
+            li.innerHTML = `<span>${escapeHtml(item.name)}</span> ${tierBadge}`;
+
+            if (item.team === 1) {
+                t1Count++;
+                if (el.revealTeam1List) el.revealTeam1List.appendChild(li);
+                if (el.revealTeam1Count) el.revealTeam1Count.textContent = `${t1Count}/9`;
+            } else {
+                t2Count++;
+                if (el.revealTeam2List) el.revealTeam2List.appendChild(li);
+                if (el.revealTeam2Count) el.revealTeam2Count.textContent = `${t2Count}/9`;
+            }
+
+            revealTimer = setTimeout(addNextPlayer, 240);
+        }
+
+        function finishReveal() {
+            if (revealTimer) clearTimeout(revealTimer);
+            while (stepIndex < sequence.length) {
+                const item = sequence[stepIndex];
+                stepIndex++;
+                const li = document.createElement('li');
+                li.style.cssText = 'padding:0.35rem 0.6rem; border-radius:var(--radius-sm); font-size:0.85rem; font-weight:600; display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.04);';
+                const tierBadge = item.tier === 'skilled'
+                    ? `<span class="tier-badge tier-skilled" style="font-size:0.65rem;">Skilled</span>`
+                    : `<span class="tier-badge tier-regular" style="font-size:0.65rem;">Regular</span>`;
+                li.innerHTML = `<span>${escapeHtml(item.name)}</span> ${tierBadge}`;
+                if (item.team === 1) {
+                    t1Count++;
+                    if (el.revealTeam1List) el.revealTeam1List.appendChild(li);
+                } else {
+                    t2Count++;
+                    if (el.revealTeam2List) el.revealTeam2List.appendChild(li);
+                }
+            }
+            if (el.revealTeam1Count) el.revealTeam1Count.textContent = `9/9`;
+            if (el.revealTeam2Count) el.revealTeam2Count.textContent = `9/9`;
+            if (el.revealModalTitle) el.revealModalTitle.textContent = '🎉 Squads Complete!';
+            if (el.revealModalStatus) el.revealModalStatus.textContent = 'Balanced draw saved: 4 Skilled + 5 Regular per team.';
+            if (el.btnSkipRevealAnimation) el.btnSkipRevealAnimation.style.display = 'none';
+            if (el.btnCloseRevealAnimation) el.btnCloseRevealAnimation.style.display = 'inline-block';
+        }
+
+        if (el.btnSkipRevealAnimation) {
+            el.btnSkipRevealAnimation.onclick = () => {
+                revealCancelled = true;
+                finishReveal();
+            };
+        }
+        if (el.btnCloseRevealAnimation) {
+            el.btnCloseRevealAnimation.onclick = () => {
+                el.drawRevealModalOverlay.classList.remove('active');
+                fetchDashboardData();
+            };
+        }
+
+        revealTimer = setTimeout(addNextPlayer, 250);
+    }
+
+    // Open Swap Modal
+    function handleOpenSwapModal() {
+        if (!el.swapPlayersModalOverlay) return;
+        const teams = state.data?.teams || [];
+        if (teams.length < 2) {
+            showToast('Need at least 2 teams to swap players', 'warning');
+            return;
+        }
+
+        const t1 = teams[0];
+        const t2 = teams[1];
+
+        // Populate Player 1 from Team 1
+        let p1Options = `<option value="">-- Choose player from ${escapeHtml(t1.name)} --</option>`;
+        (t1.players || []).forEach(p => {
+            const tierLabel = p.tier === 'skilled' ? 'Skilled' : 'Regular';
+            p1Options += `<option value="${p.id}" data-tier="${p.tier}" data-team-id="${t1.id}">${escapeHtml(p.name)} (${tierLabel})</option>`;
+        });
+
+        if (el.swapPlayer1Select) {
+            el.swapPlayer1Select.innerHTML = p1Options;
+            el.swapPlayer1Select.value = '';
+        }
+
+        if (el.swapPlayer2Select) {
+            el.swapPlayer2Select.innerHTML = `<option value="">-- Select Player 1 first --</option>`;
+            el.swapPlayer2Select.disabled = true;
+        }
+
+        if (el.btnConfirmSwap) el.btnConfirmSwap.disabled = true;
+
+        el.swapPlayersModalOverlay.classList.add('active');
+    }
+
+    // Player 1 select change: dynamically filter Player 2 options to SAME TIER
+    function handleSwapPlayer1Change() {
+        if (!el.swapPlayer1Select || !el.swapPlayer2Select) return;
+        const selectedOpt = el.swapPlayer1Select.options[el.swapPlayer1Select.selectedIndex];
+        if (!selectedOpt || !selectedOpt.value) {
+            el.swapPlayer2Select.innerHTML = `<option value="">-- Select Player 1 first --</option>`;
+            el.swapPlayer2Select.disabled = true;
+            if (el.btnConfirmSwap) el.btnConfirmSwap.disabled = true;
+            return;
+        }
+
+        const tier = selectedOpt.getAttribute('data-tier');
+        const teams = state.data?.teams || [];
+        const t2 = teams[1];
+        if (!t2) return;
+
+        // Filter players in Team 2 matching this tier
+        const matchingPlayers = (t2.players || []).filter(p => p.tier === tier);
+        const tierLabel = tier === 'skilled' ? 'Skilled' : 'Regular';
+
+        let p2Options = `<option value="">-- Choose ${tierLabel} player from ${escapeHtml(t2.name)} --</option>`;
+        matchingPlayers.forEach(p => {
+            p2Options += `<option value="${p.id}">${escapeHtml(p.name)} (${tierLabel})</option>`;
+        });
+
+        el.swapPlayer2Select.innerHTML = p2Options;
+        el.swapPlayer2Select.disabled = false;
+        if (el.btnConfirmSwap) el.btnConfirmSwap.disabled = false;
+    }
+
+    // Submit Swap
+    async function handleSwapPlayersSubmit(e) {
+        e.preventDefault();
+        const p1Id = parseInt(el.swapPlayer1Select.value, 10);
+        const p2Id = parseInt(el.swapPlayer2Select.value, 10);
+
+        if (!p1Id || !p2Id || p1Id === p2Id) {
+            showToast('Please select two players of the same tier to swap', 'warning');
+            return;
+        }
+
+        try {
+            const res = await fetch('api.php?action=swap_players', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ player1_id: p1Id, player2_id: p2Id })
+            });
+            const result = await res.json();
+            if (result.success) {
+                if (el.swapPlayersModalOverlay) el.swapPlayersModalOverlay.classList.remove('active');
+                showToast(result.message || 'Players swapped successfully!', 'success');
+                await fetchDashboardData();
+            } else {
+                showToast(result.error || 'Failed to swap players', 'error');
+            }
+        } catch (err) {
+            showToast('Network error while swapping players', 'error');
+        }
+    }
+
+    // Copy Teams for WhatsApp
+    function handleCopyTeamsForWhatsApp() {
+        if (!state.data || !state.data.teams) return;
+        const teams = state.data.teams;
+        const textLines = teams.map(t => {
+            const names = (t.players || []).map(p => p.name).join(', ');
+            return `${t.name}: ${names}`;
+        });
+        const fullText = textLines.join('\n\n');
+
+        copyToClipboard(fullText, 'Clean team rosters copied for WhatsApp!');
+    }
     async function setTeamMode(mode) {
         try {
             const res = await fetch('api.php?action=set_team_mode', {
@@ -632,6 +1110,7 @@
             return;
         }
 
+        const isTeamsDrawn = Boolean(state.data?.draw_state?.teams_drawn);
         const copySvg = window.TurfIcons ? TurfIcons.icon('copy', { width:12, height:12 }) : '';
         const shareSvg = window.TurfIcons ? TurfIcons.icon('share', { width:12, height:12 }) : '';
         const editSvg = window.TurfIcons ? TurfIcons.icon('edit', { width:12, height:12 }) : '';
@@ -661,11 +1140,15 @@
                             ${shareSvg} Share
                         </a>
                         <button type="button" class="btn btn-outline btn-sm btn-edit-player" 
-                            data-id="${p.id}" data-name="${escapeHtml(p.name)}" data-tier="${p.tier}" style="display:inline-flex;align-items:center;gap:0.35rem;">
+                            data-id="${p.id}" data-name="${escapeHtml(p.name)}" data-tier="${p.tier}" 
+                            style="display:inline-flex;align-items:center;gap:0.35rem; ${isTeamsDrawn ? 'opacity:0.4;cursor:not-allowed;' : ''}" 
+                            ${isTeamsDrawn ? 'disabled title="Reset teams before editing players"' : 'title="Edit Player"'}>
                             ${editSvg} Edit
                         </button>
                         <button type="button" class="btn btn-danger btn-sm btn-delete-player" 
-                            data-id="${p.id}" data-name="${escapeHtml(p.name)}" style="padding:0.3rem 0.5rem;">
+                            data-id="${p.id}" data-name="${escapeHtml(p.name)}" 
+                            style="padding:0.3rem 0.5rem; ${isTeamsDrawn ? 'opacity:0.4;cursor:not-allowed;' : ''}" 
+                            ${isTeamsDrawn ? 'disabled title="Reset teams before deleting players"' : 'title="Delete Player"'}>
                             ${trashSvg}
                         </button>
                     </div>
@@ -683,7 +1166,7 @@
             });
         });
 
-        el.allPlayersList.querySelectorAll('.btn-edit-player').forEach(btn => {
+        el.allPlayersList.querySelectorAll('.btn-edit-player:not(:disabled)').forEach(btn => {
             btn.addEventListener('click', function () {
                 const id = parseInt(this.getAttribute('data-id'), 10);
                 const name = this.getAttribute('data-name');
@@ -692,7 +1175,7 @@
             });
         });
 
-        el.allPlayersList.querySelectorAll('.btn-delete-player').forEach(btn => {
+        el.allPlayersList.querySelectorAll('.btn-delete-player:not(:disabled)').forEach(btn => {
             btn.addEventListener('click', function () {
                 const id = parseInt(this.getAttribute('data-id'), 10);
                 const name = this.getAttribute('data-name');
@@ -830,6 +1313,11 @@
     // Add Player Submit
     async function handleAddPlayerSubmit(e) {
         e.preventDefault();
+        if (state.data?.draw_state?.teams_drawn) {
+            showToast('Cannot add players while teams are drawn. Please reset teams first.', 'warning');
+            return;
+        }
+
         const name = el.newPlayerName.value.trim();
         const tier = el.newPlayerTier.value;
 
@@ -856,6 +1344,10 @@
 
     // Edit Player Submit
     function openEditModal(id, name, tier) {
+        if (state.data?.draw_state?.teams_drawn) {
+            showToast('Cannot edit players while teams are drawn. Please reset teams first.', 'warning');
+            return;
+        }
         if (el.editPlayerId) el.editPlayerId.value = id;
         if (el.editPlayerName) el.editPlayerName.value = name;
         if (el.editPlayerTier) el.editPlayerTier.value = tier;
@@ -864,6 +1356,11 @@
 
     async function handleEditPlayerSubmit(e) {
         e.preventDefault();
+        if (state.data?.draw_state?.teams_drawn) {
+            showToast('Cannot edit players while teams are drawn. Please reset teams first.', 'warning');
+            return;
+        }
+
         const id = parseInt(el.editPlayerId.value, 10);
         const name = el.editPlayerName.value.trim();
         const tier = el.editPlayerTier.value;
@@ -892,6 +1389,11 @@
     // Delete Player
     async function handleDeletePlayer(id) {
         closeAdminModal();
+        if (state.data?.draw_state?.teams_drawn) {
+            showToast('Cannot delete players while teams are drawn. Please reset teams first.', 'warning');
+            return;
+        }
+
         try {
             const res = await fetch('api.php?action=delete_player', {
                 method: 'POST',

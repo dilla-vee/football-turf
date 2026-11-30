@@ -162,8 +162,8 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
             <section class="admin-stats-bar">
                 <div class="stat-card">
                     <div class="stat-label">Skilled Balance</div>
-                    <div class="stat-value" id="statSkilled">0 / 10</div>
-                    <div class="stat-target">5 per team cap (5 pairs)</div>
+                    <div class="stat-value" id="statSkilled">0 / 8</div>
+                    <div class="stat-target">4 per team cap</div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-label">Regular Balance</div>
@@ -172,13 +172,13 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
                 </div>
                 <div class="stat-card">
                     <div class="stat-label">Total Roster</div>
-                    <div class="stat-value" id="statTotal">0 / 20</div>
-                    <div class="stat-target">Max 20 players</div>
+                    <div class="stat-value" id="statTotal">0 / 18</div>
+                    <div class="stat-target">18 players required</div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-label">Locked In</div>
-                    <div class="stat-value" id="statPicked" style="color:var(--grass-light);">0 / 20</div>
-                    <div class="stat-target">Picked teams</div>
+                    <div class="stat-label">Draw Status</div>
+                    <div class="stat-value" id="statPicked" style="color:var(--grass-light); font-size:1.25rem;">Pending</div>
+                    <div class="stat-target" id="statDrawnDetail">Awaiting Draw</div>
                 </div>
             </section>
 
@@ -191,12 +191,63 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
                     <span id="exportWaIcon"></span> Export Squad to WhatsApp
                 </button>
                 <button type="button" id="resetAllBtn" class="btn btn-outline" style="border-color:#ef4444; color:#f87171; display:inline-flex; align-items:center; gap:0.45rem;">
-                    <span id="resetPicksIcon"></span> Reset All Picks
+                    <span id="resetPicksIcon"></span> Reset Everything
                 </button>
                 <div style="flex-grow:1;"></div>
                 <div class="polling-status" style="margin:0;">
                     <span class="poll-dot"></span>
                     <span>Live 5s Match Sync</span>
+                </div>
+            </section>
+
+            <!-- Team Draw Control Center (Select Teams, Redraw, Swap) -->
+            <section id="drawControlCenter" class="admin-card" style="margin-bottom:1.5rem; border:1px solid rgba(255,255,255,0.12);">
+                <!-- Pre-Draw State: Prominent "Select Teams" Hero -->
+                <div id="preDrawPanel" style="display:none; padding:1.25rem; text-align:center;">
+                    <div style="max-width:540px; margin:0 auto;">
+                        <div style="display:inline-flex; align-items:center; justify-content:center; width:48px; height:48px; border-radius:50%; background:rgba(16,185,129,0.15); color:#34d399; margin-bottom:0.75rem;">
+                            <span id="drawHeroIcon"></span>
+                        </div>
+                        <h2 style="font-size:1.35rem; font-weight:800; margin:0 0 0.35rem; color:var(--text-primary); letter-spacing:-0.02em;">
+                            Matchday Team Draw
+                        </h2>
+                        <p style="font-size:0.9rem; color:var(--text-secondary); margin:0 0 1.25rem; line-height:1.45;">
+                            Assign all 18 players randomly into Runda FC and Makongeni FC with balanced skill distribution (4 Skilled + 5 Regular per team).
+                        </p>
+                        <div>
+                            <button type="button" id="btnSelectTeams" class="btn btn-primary" style="font-size:1.05rem; padding:0.85rem 2rem; font-weight:800; display:inline-flex; align-items:center; gap:0.5rem; justify-content:center; min-height:48px;">
+                                <span id="btnSelectTeamsIcon"></span> Select Teams
+                            </button>
+                        </div>
+                        <div id="drawDisabledNotice" style="display:none; margin-top:0.75rem; font-size:0.82rem; color:#f87171; font-weight:600;"></div>
+                    </div>
+                </div>
+
+                <!-- Post-Draw State: Draw Info & Post-Draw Actions -->
+                <div id="postDrawPanel" style="display:none; padding:1rem 1.25rem;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+                        <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+                            <span class="tier-badge" style="background:rgba(16,185,129,0.2); color:#34d399; font-weight:800; border:1px solid rgba(16,185,129,0.35); padding:0.25rem 0.6rem;">
+                                ✓ TEAMS DRAWN
+                            </span>
+                            <span id="drawTimestampBadge" style="font-size:0.85rem; color:var(--text-secondary);"></span>
+                            <span id="redrawCountBadge" class="tier-badge tier-regular" style="font-size:0.75rem;">Redraws: 0</span>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                            <button type="button" id="btnRedrawTeams" class="btn btn-outline btn-sm" style="display:inline-flex; align-items:center; gap:0.35rem; font-weight:700;">
+                                <span id="redrawBtnIcon"></span> Redraw Teams
+                            </button>
+                            <button type="button" id="btnOpenSwapModal" class="btn btn-outline btn-sm" style="display:inline-flex; align-items:center; gap:0.35rem; font-weight:700;">
+                                <span id="swapBtnIcon"></span> Swap Two Players
+                            </button>
+                            <button type="button" id="btnCopyWaClean" class="btn btn-whatsapp btn-sm" style="display:inline-flex; align-items:center; gap:0.35rem; font-weight:700;">
+                                <span id="copyWaCleanIcon"></span> Copy teams for WhatsApp
+                            </button>
+                            <button type="button" id="btnResetTeams" class="btn btn-outline btn-sm" style="border-color:#ef4444; color:#f87171; display:inline-flex; align-items:center; gap:0.35rem; font-weight:700;">
+                                <span id="resetTeamsBtnIcon"></span> Reset Teams
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </section>
 
@@ -550,6 +601,83 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
         </div>
     </div>
 
+    <!-- ==========================================
+         Draw Reveal Animation Modal
+         ========================================== -->
+    <div class="modal-overlay" id="drawRevealModalOverlay" role="dialog" aria-modal="true" style="backdrop-filter:blur(8px);">
+        <div class="modal-box" style="max-width:680px; text-align:center;">
+            <div style="display:inline-flex; align-items:center; justify-content:center; width:52px; height:52px; border-radius:50%; background:rgba(16,185,129,0.2); color:#34d399; margin-bottom:0.75rem;">
+                <span id="revealBallIcon"></span>
+            </div>
+            <h3 class="modal-title" id="revealModalTitle" style="font-size:1.4rem;">Drawing Teams...</h3>
+            <p style="color:var(--text-secondary); font-size:0.875rem; margin-bottom:1.5rem;" id="revealModalStatus">
+                Balancing 8 Skilled and 10 Regular players across squads
+            </p>
+
+            <!-- Two Squad Columns during Reveal -->
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin-bottom:1.5rem; text-align:left;">
+                <div style="background:rgba(16,185,129,0.06); border:1px solid rgba(16,185,129,0.25); border-radius:var(--radius-md); padding:0.85rem;">
+                    <div style="font-weight:800; font-size:0.95rem; color:#34d399; margin-bottom:0.5rem; display:flex; justify-content:space-between; align-items:center;">
+                        <span id="revealTeam1Name">Runda FC</span>
+                        <span id="revealTeam1Count" style="font-size:0.75rem; color:var(--text-dim);">0/9</span>
+                    </div>
+                    <ul id="revealTeam1List" style="list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:0.35rem; min-height:180px;"></ul>
+                </div>
+                <div style="background:rgba(37,99,235,0.06); border:1px solid rgba(37,99,235,0.25); border-radius:var(--radius-md); padding:0.85rem;">
+                    <div style="font-weight:800; font-size:0.95rem; color:#60a5fa; margin-bottom:0.5rem; display:flex; justify-content:space-between; align-items:center;">
+                        <span id="revealTeam2Name">Makongeni FC</span>
+                        <span id="revealTeam2Count" style="font-size:0.75rem; color:var(--text-dim);">0/9</span>
+                    </div>
+                    <ul id="revealTeam2List" style="list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:0.35rem; min-height:180px;"></ul>
+                </div>
+            </div>
+
+            <div class="modal-actions" style="justify-content:center; gap:0.75rem;">
+                <button type="button" class="btn btn-outline btn-sm" id="btnSkipRevealAnimation">Skip Animation</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btnCloseRevealAnimation" style="display:none;">View Squads</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==========================================
+         Swap Two Players Modal
+         ========================================== -->
+    <div class="modal-overlay" id="swapPlayersModalOverlay" role="dialog" aria-modal="true">
+        <div class="modal-box" style="max-width:480px; text-align:left;">
+            <h3 class="modal-title" style="display:flex; align-items:center; gap:0.5rem;">
+                <span id="swapModalIcon"></span> Swap Two Players
+            </h3>
+            <p style="color:var(--text-secondary); font-size:0.85rem; margin-bottom:1.25rem;">
+                Exchange two players between Runda FC and Makongeni FC. To keep fair balance, players must belong to the <strong>SAME tier</strong> (Skilled ↔ Skilled, Regular ↔ Regular).
+            </p>
+
+            <form id="swapPlayersForm">
+                <div class="form-group">
+                    <label for="swapPlayer1Select" class="form-label">Player 1 (from Runda FC)</label>
+                    <select id="swapPlayer1Select" class="form-select" required>
+                        <option value="">-- Choose player from Runda FC --</option>
+                    </select>
+                </div>
+
+                <div style="text-align:center; margin:0.5rem 0; color:var(--text-dim); font-size:1.1rem; font-weight:800;">
+                    ⇅
+                </div>
+
+                <div class="form-group">
+                    <label for="swapPlayer2Select" class="form-label">Player 2 (from Makongeni FC - Same Tier)</label>
+                    <select id="swapPlayer2Select" class="form-select" required disabled>
+                        <option value="">-- Select Player 1 first --</option>
+                    </select>
+                </div>
+
+                <div class="modal-actions" style="margin-top:1.5rem;">
+                    <button type="button" class="modal-btn modal-btn-cancel" id="btnCancelSwap">Cancel</button>
+                    <button type="submit" class="modal-btn modal-btn-confirm" id="btnConfirmSwap" disabled>Confirm Swap</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- Static Icons Initialization Script -->
     <script>
         document.addEventListener('DOMContentLoaded', () => {
@@ -582,6 +710,16 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
                 setIcon('editGoalTimeIcon', 'clock', { width: 32, height: 32, class: 'text-brand' });
                 setIcon('keyInScoreModalIcon', 'ball', { width: 36, height: 36, class: 'text-brand' });
                 setIcon('saveGoalBtnIcon', 'ball', { width: 16, height: 16 });
+
+                // Draw Engine Icons
+                setIcon('drawHeroIcon', 'ball', { width: 24, height: 24, class: 'text-brand' });
+                setIcon('btnSelectTeamsIcon', 'ball', { width: 18, height: 18 });
+                setIcon('redrawBtnIcon', 'refresh', { width: 14, height: 14 });
+                setIcon('swapBtnIcon', 'users', { width: 14, height: 14 });
+                setIcon('copyWaCleanIcon', 'copy', { width: 14, height: 14 });
+                setIcon('resetTeamsBtnIcon', 'alert', { width: 14, height: 14 });
+                setIcon('revealBallIcon', 'ball', { width: 28, height: 28, class: 'text-brand' });
+                setIcon('swapModalIcon', 'users', { width: 20, height: 20 });
             }
         });
     </script>

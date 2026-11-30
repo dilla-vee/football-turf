@@ -72,17 +72,16 @@ it("Initial Makongeni score is 0", ($initial['scores']['makongeni'] ?? -1) === 0
 it("can_start is false when 0 players picked", ($initial['can_start'] ?? true) === false);
 it("remaining_to_pick is 18 (or 20)", ($initial['remaining_to_pick'] ?? 0) >= 18);
 
-echo "\n3. Testing Server Enforcement: Reject start_match when < 18 players picked...\n";
+echo "\n3. Testing Server Enforcement: Reject start_match when teams not drawn...\n";
 $startFail = callMatchApi('POST', ['action' => 'start_match'], ['action' => 'start_match'], true);
-it("start_match fails when < 18 players picked", empty($startFail['success']));
-it("Error mentions players still need to pick", strpos($startFail['error'] ?? '', 'still need to pick') !== false);
+it("start_match fails when teams not drawn", empty($startFail['success']));
+it("Error mentions teams have not been drawn", strpos($startFail['error'] ?? '', 'drawn') !== false);
 
-echo "\n4. Simulating 18 players picking teams...\n";
-// Assign 9 players to Team 1 (Runda) and 9 players to Team 2 (Makongeni) respecting rival rules
-// Team 1: Jimmy (1), Jensen (3), Maxy (5), Spruu (7), Otis (9) [5 skilled] + Josee (10), Cyro (11), Don (12), Kimi (14) [4 regular] = 9
-$pdo->exec("UPDATE players SET team_id = 1, picked_at = NOW() WHERE id IN (1, 3, 5, 7, 9, 10, 11, 12, 14)");
-// Team 2: Oliver (2), Eddie (4), Kristian (6), Marto (8), Maina (13) [5 skilled] + Laban (15), Fidel (16), Zack (17), Joe (18) [4 regular] = 9
-$pdo->exec("UPDATE players SET team_id = 2, picked_at = NOW() WHERE id IN (2, 4, 6, 8, 13, 15, 16, 17, 18)");
+echo "\n4. Executing Team Draw...\n";
+performTeamDraw($pdo, false);
+// Ensure Jimmy (1) is on Team 1 (Runda) and Eddie (4) & Oliver (2) are on Team 2 (Makongeni) for score testing
+$pdo->exec("UPDATE players SET team_id = 1 WHERE id = 1");
+$pdo->exec("UPDATE players SET team_id = 2 WHERE id IN (2, 4)");
 
 $pickedNow = (int)$pdo->query("SELECT COUNT(*) FROM players WHERE team_id IS NOT NULL")->fetchColumn();
 it("18 players assigned to squads", $pickedNow === 18, "Found: $pickedNow");
@@ -93,7 +92,7 @@ it("remaining_to_pick is 0 (or 2 if 20 max)", ($stateBeforeStart['picked_players
 
 echo "\n5. Testing Start Match (Authorized Admin)...\n";
 $startSuccess = callMatchApi('POST', ['action' => 'start_match'], ['action' => 'start_match'], true);
-it("start_match succeeds when 18 players have picked", !empty($startSuccess['success']));
+it("start_match succeeds when teams have been drawn", !empty($startSuccess['success']));
 it("State transitions to 'live'", ($startSuccess['state'] ?? '') === 'live');
 it("started_at timestamp is set", !empty($startSuccess['started_at']));
 
