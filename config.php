@@ -330,6 +330,7 @@ function getDrawState(PDO $pdo): array {
  */
 function canDrawTeams(PDO $pdo, string &$reason = ''): bool {
     ensureDrawSettings($pdo);
+    ensureDatabaseTeamSupport($pdo);
 
     // 1. Check match state
     try {
@@ -360,6 +361,16 @@ function canDrawTeams(PDO $pdo, string &$reason = ''): bool {
         return false;
     }
 
+    // 4. Check active teams count
+    $teamMode = getTeamMode($pdo);
+    $caps = getTeamCaps($teamMode);
+    $requiredTeams = $caps['team_count'];
+    $dbTeams = (int)$pdo->query("SELECT COUNT(*) FROM teams")->fetchColumn();
+    if ($dbTeams < $requiredTeams) {
+        $reason = "Need at least {$requiredTeams} teams in database for {$teamMode} mode.";
+        return false;
+    }
+
     $reason = '';
     return true;
 }
@@ -379,14 +390,29 @@ function fisherYatesShuffle(array &$items): void {
 
 /**
  * Executes balanced random draw inside a single ACID database transaction.
- * Balanced algorithm:
- * - 8 Skilled players shuffled via Fisher-Yates with random_int -> 4 to each team.
- * - 10 Regular players shuffled via Fisher-Yates with random_int -> 5 to each team.
- * - Coin flip (random_int(0,1)) determines which team gets which half.
+ * Balanced algorithm supports both match modes:
+ *
+ * 1) 2 SQUADS (9 vs 9):
+ *    - 8 Skilled players shuffled via Fisher-Yates with random_int -> 4 to each team.
+ *    - 10 Regular players shuffled via Fisher-Yates with random_int -> 5 to each team.
+ *    - Coin flip (random_int(0,1)) determines which team gets which half.
+ *    - Result: exactly 4 Skilled + 5 Regular per team (9 per team).
+ *
+ * 2) 3 SQUADS (6 vs 6 vs 6):
+ *    - 18 players divided into 3 squads of 6 players each.
+ *    - 8 Skilled players shuffled via Fisher-Yates -> 3, 3, 2 across 3 packages.
+ *    - 10 Regular players shuffled via Fisher-Yates -> 3, 3, 4 across 3 packages.
+ *    - Package A: 3 Skilled + 3 Regular = 6 players
+ *    - Package B: 3 Skilled + 3 Regular = 6 players
+ *    - Package C: 2 Skilled + 4 Regular = 6 players
+ *    - Packages shuffled via Fisher-Yates and randomly assigned to the 3 teams.
+ *    - Result: every team gets exactly 6 players with fair, balanced skill distribution.
+ *
  * Re-checks conditions inside transaction with row-level locks so double-clicks cannot run twice.
  */
 function performTeamDraw(PDO $pdo, bool $isRedraw = false): array {
     ensureDrawSettings($pdo);
+    ensureDatabaseTeamSupport($pdo);
     $pdo->beginTransaction();
 
     try {
@@ -420,43 +446,107 @@ function performTeamDraw(PDO $pdo, bool $isRedraw = false): array {
             throw new RuntimeException("Draw requires exactly 18 players: 8 Skilled and 10 Regular. Found " . count($skilled) . " Skilled and " . count($regular) . " Regular.");
         }
 
-        // 4. Fetch the two teams (Runda FC and Makongeni FC)
-        $teamsStmt = $pdo->query("SELECT id, name FROM teams ORDER BY id ASC LIMIT 2");
-        $teams = $teamsStmt->fetchAll(PDO::FETCH_ASSOC);
-        if (count($teams) < 2) {
-            throw new RuntimeException("Expected at least 2 teams in the database.");
-        }
-        $team1 = $teams[0];
-        $team2 = $teams[1];
+        $teamMode = getTeamMode($pdo);
+        $caps = getTeamCaps($teamMode);
+        $teamCount = $caps['team_count'];
 
-        // 5. Fisher-Yates unbiased shuffle
+        // 4. Fetch active teams (2 or 3 teams based on active mode)
+        $teamsStmt = $pdo->prepare("SELECT id, name FROM teams ORDER BY id ASC LIMIT ?");
+        $teamsStmt->bindValue(1, $teamCount, PDO::PARAM_INT);
+        $teamsStmt->execute();
+        $teams = $teamsStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        if (count($teams) < $teamCount) {
+            throw new RuntimeException("Expected at least {$teamCount} teams in the database for {$teamMode} mode.");
+        }
+
+        // 5. Fisher-Yates unbiased shuffle of both tiers
         fisherYatesShuffle($skilled);
         fisherYatesShuffle($regular);
 
-        // 6. Coin flip: randomly assign which team gets which half
-        $team1GetsFirst = (random_int(0, 1) === 1);
+        $assignedTeams = [];
 
-        $team1Skilled = $team1GetsFirst ? array_slice($skilled, 0, 4) : array_slice($skilled, 4, 4);
-        $team2Skilled = $team1GetsFirst ? array_slice($skilled, 4, 4) : array_slice($skilled, 0, 4);
+        if ($teamMode === '3_teams') {
+            // =========================================================================
+            // 3 SQUADS (6 vs 6 vs 6)
+            // Fair skill distribution:
+            // 8 Skilled: 3, 3, 2
+            // 10 Regular: 3, 3, 4
+            // Package A: 3 Skilled + 3 Regular = 6 players
+            // Package B: 3 Skilled + 3 Regular = 6 players
+            // Package C: 2 Skilled + 4 Regular = 6 players
+            // =========================================================================
+            $pkgA = [
+                'skilled' => array_slice($skilled, 0, 3),
+                'regular' => array_slice($regular, 0, 3),
+            ];
+            $pkgB = [
+                'skilled' => array_slice($skilled, 3, 3),
+                'regular' => array_slice($regular, 3, 3),
+            ];
+            $pkgC = [
+                'skilled' => array_slice($skilled, 6, 2),
+                'regular' => array_slice($regular, 6, 4),
+            ];
 
-        $team1Regular = $team1GetsFirst ? array_slice($regular, 0, 5) : array_slice($regular, 5, 5);
-        $team2Regular = $team1GetsFirst ? array_slice($regular, 5, 5) : array_slice($regular, 0, 5);
+            $packages = [$pkgA, $pkgB, $pkgC];
+            fisherYatesShuffle($packages);
 
-        $team1Squad = array_merge($team1Skilled, $team1Regular);
-        $team2Squad = array_merge($team2Skilled, $team2Regular);
+            for ($i = 0; $i < 3; $i++) {
+                $team = $teams[$i];
+                $pkg = $packages[$i];
+                $squad = array_merge($pkg['skilled'], $pkg['regular']);
+                $assignedTeams[] = [
+                    'id' => (int)$team['id'],
+                    'name' => $team['name'],
+                    'skilled' => $pkg['skilled'],
+                    'regular' => $pkg['regular'],
+                    'squad' => $squad,
+                ];
+            }
+        } else {
+            // =========================================================================
+            // 2 SQUADS (9 vs 9)
+            // Fair skill distribution:
+            // 8 Skilled: 4 to Team 1, 4 to Team 2
+            // 10 Regular: 5 to Team 1, 5 to Team 2
+            // Coin flip determines which team gets which half
+            // =========================================================================
+            $team1GetsFirst = (random_int(0, 1) === 1);
 
-        // 7. Update players table inside transaction
+            $t1Skilled = $team1GetsFirst ? array_slice($skilled, 0, 4) : array_slice($skilled, 4, 4);
+            $t2Skilled = $team1GetsFirst ? array_slice($skilled, 4, 4) : array_slice($skilled, 0, 4);
+
+            $t1Regular = $team1GetsFirst ? array_slice($regular, 0, 5) : array_slice($regular, 5, 5);
+            $t2Regular = $team1GetsFirst ? array_slice($regular, 5, 5) : array_slice($regular, 0, 5);
+
+            $assignedTeams[] = [
+                'id' => (int)$teams[0]['id'],
+                'name' => $teams[0]['name'],
+                'skilled' => $t1Skilled,
+                'regular' => $t1Regular,
+                'squad' => array_merge($t1Skilled, $t1Regular),
+            ];
+            $assignedTeams[] = [
+                'id' => (int)$teams[1]['id'],
+                'name' => $teams[1]['name'],
+                'skilled' => $t2Skilled,
+                'regular' => $t2Regular,
+                'squad' => array_merge($t2Skilled, $t2Regular),
+            ];
+        }
+
+        // 6. Update players table inside transaction
         $now = date('Y-m-d H:i:s');
         $updPlayer = $pdo->prepare("UPDATE players SET team_id = ?, picked_at = ? WHERE id = ?");
 
-        foreach ($team1Squad as $p) {
-            $updPlayer->execute([(int)$team1['id'], $now, (int)$p['id']]);
-        }
-        foreach ($team2Squad as $p) {
-            $updPlayer->execute([(int)$team2['id'], $now, (int)$p['id']]);
+        foreach ($assignedTeams as $aTeam) {
+            foreach ($aTeam['squad'] as $p) {
+                $updPlayer->execute([(int)$aTeam['id'], $now, (int)$p['id']]);
+            }
         }
 
-        // 8. Update settings table
+        // 7. Update settings table
         $drawnAtStr = date('Y-m-d H:i:s');
         $updSettings = $pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = ?");
         $updSettings->execute(['1', 'teams_drawn']);
@@ -470,27 +560,24 @@ function performTeamDraw(PDO $pdo, bool $isRedraw = false): array {
 
         $pdo->commit();
 
+        $formattedTeams = [];
+        foreach ($assignedTeams as $aTeam) {
+            $formattedTeams[] = [
+                'id' => $aTeam['id'],
+                'name' => $aTeam['name'],
+                'skilled' => array_column($aTeam['skilled'], 'name'),
+                'regular' => array_column($aTeam['regular'], 'name'),
+                'total' => count($aTeam['squad']),
+            ];
+        }
+
         return [
             'success' => true,
+            'team_mode' => $teamMode,
             'is_redraw' => $isRedraw,
             'redraw_count' => $newRedrawCount,
             'drawn_at' => $drawnAtStr,
-            'teams' => [
-                [
-                    'id' => (int)$team1['id'],
-                    'name' => $team1['name'],
-                    'skilled' => array_column($team1Skilled, 'name'),
-                    'regular' => array_column($team1Regular, 'name'),
-                    'total' => count($team1Squad)
-                ],
-                [
-                    'id' => (int)$team2['id'],
-                    'name' => $team2['name'],
-                    'skilled' => array_column($team2Skilled, 'name'),
-                    'regular' => array_column($team2Regular, 'name'),
-                    'total' => count($team2Squad)
-                ]
-            ]
+            'teams' => $formattedTeams
         ];
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
@@ -543,7 +630,7 @@ function performSwapPlayers(PDO $pdo, int $player1Id, int $player2Id): array {
 
         // 4. Validate same tier
         if ($p1['tier'] !== $p2['tier']) {
-            throw new RuntimeException("Cannot swap {$p1['name']} ({$p1['tier']}) with {$p2['name']} ({$p2['tier']}). Players must be in the SAME tier to keep fair balance (4 Skilled + 5 Regular per team).");
+            throw new RuntimeException("Cannot swap {$p1['name']} ({$p1['tier']}) with {$p2['name']} ({$p2['tier']}). Players must be in the SAME tier to keep fair balance.");
         }
 
         // 5. Validate different teams

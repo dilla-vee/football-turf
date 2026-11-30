@@ -1246,6 +1246,19 @@ body {
     text-shadow: 0 0 24px rgba(96, 165, 250, 0.45);
 }
 
+.reveal-banner.team-3,
+.reveal-banner.hostel {
+    background: linear-gradient(180deg, rgba(234, 179, 8, 0.18) 0%, rgba(234, 179, 8, 0.04) 100%);
+    border-color: rgba(250, 204, 21, 0.45);
+    box-shadow: 0 0 30px rgba(234, 179, 8, 0.2);
+}
+
+.reveal-banner.team-3 .reveal-team-title,
+.reveal-banner.hostel .reveal-team-title {
+    color: #facc15;
+    text-shadow: 0 0 24px rgba(250, 204, 21, 0.45);
+}
+
 .reveal-team-title {
     font-size: 2.1rem;
     font-weight: 900;

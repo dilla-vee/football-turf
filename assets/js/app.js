@@ -209,10 +209,19 @@
         if (!elements.revealBanner || !state.player) return;
 
         const teamName = state.player.team_name || 'Your Squad';
-        const isRunda = (state.player.team_id === 1 || stripos(teamName, 'runda'));
+        const teamId = state.player.team_id;
+        const nameLower = teamName.toLowerCase();
+        let teamClass = 'runda';
+        if (teamId === 2 || nameLower.includes('makongeni')) {
+            teamClass = 'makongeni';
+        } else if (teamId === 3 || nameLower.includes('hostel') || nameLower.includes('parklands')) {
+            teamClass = 'team-3';
+        } else if (teamId === 1 || nameLower.includes('runda')) {
+            teamClass = 'runda';
+        }
 
         // Assign team class for styling & colored glow
-        elements.revealBanner.className = `reveal-banner ${isRunda ? 'runda' : 'makongeni'}`;
+        elements.revealBanner.className = `reveal-banner ${teamClass}`;
 
         if (elements.revealTeamName) {
             elements.revealTeamName.textContent = `You are on ${teamName}`;

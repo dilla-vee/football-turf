@@ -634,12 +634,30 @@ function handleSetTeamMode(PDO $pdo): void {
     $rawMode = trim($input['mode'] ?? ($input['team_mode'] ?? ($_POST['mode'] ?? ($_POST['team_mode'] ?? ''))));
     $requestedMode = ($rawMode === '3_teams') ? '3_teams' : '2_teams';
 
+    // Verify match is in setup state
+    $stateStmt = $pdo->query("SELECT state FROM match_state WHERE id = 1 LIMIT 1");
+    $matchState = $stateStmt ? ($stateStmt->fetchColumn() ?: 'setup') : 'setup';
+    if ($matchState !== 'setup') {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => "Cannot change squad mode while match is {$matchState}."]);
+        return;
+    }
+
     ensureDatabaseTeamSupport($pdo);
+    ensureDrawSettings($pdo);
+
+    $oldMode = getTeamMode($pdo);
     saveSetting($pdo, 'team_mode', $requestedMode);
 
+    // If switching mode while teams were drawn, reset assignments so admin can draw for the new mode
+    $drawState = getDrawState($pdo);
+    if ($drawState['teams_drawn'] && $oldMode !== $requestedMode) {
+        performResetTeams($pdo);
+    }
+
     $msg = ($requestedMode === '3_teams')
-        ? 'Switched to 3 Teams Mode! Players will split into 3 squads of 6.'
-        : 'Switched to 2 Teams Mode! Standard 2 squads of 9-10 restored.';
+        ? 'Switched to 3 Teams Mode! Click Select Teams to balance 3 squads of 6 (6 vs 6 vs 6).'
+        : 'Switched to 2 Teams Mode! Click Select Teams to balance 2 squads of 9 (9 vs 9).';
 
     echo json_encode([
         'success' => true,

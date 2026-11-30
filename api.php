@@ -35,9 +35,12 @@ function handleStatus(PDO $pdo, array $jsonInput = []): void {
     }
 
     $drawState = getDrawState($pdo);
+    $teamMode = getTeamMode($pdo);
+    $caps = getTeamCaps($teamMode);
 
-    // Fetch active teams (2 teams for balanced draw)
-    $teamsStmt = $pdo->prepare("SELECT id, name FROM teams ORDER BY id ASC LIMIT 2");
+    // Fetch active teams (2 or 3 teams based on active match mode)
+    $teamsStmt = $pdo->prepare("SELECT id, name FROM teams ORDER BY id ASC LIMIT ?");
+    $teamsStmt->bindValue(1, $caps['team_count'], PDO::PARAM_INT);
     $teamsStmt->execute();
     $teams = $teamsStmt->fetchAll(PDO::FETCH_ASSOC);
 
@@ -74,6 +77,8 @@ function handleStatus(PDO $pdo, array $jsonInput = []): void {
 
     echo json_encode([
         'success' => true,
+        'team_mode' => $teamMode,
+        'team_caps' => $caps,
         'teams_drawn' => $drawState['teams_drawn'],
         'drawn_at' => $drawState['drawn_at'],
         'player' => [

@@ -613,6 +613,14 @@
             if (el.postDrawPanel) el.postDrawPanel.style.display = 'none';
             if (el.preDrawPanel) el.preDrawPanel.style.display = 'block';
 
+            const is3Teams = (d.team_mode === '3_teams');
+            const heroDesc = document.getElementById('drawHeroDescription');
+            if (heroDesc) {
+                heroDesc.textContent = is3Teams
+                    ? 'Assign all 18 players randomly into 3 squads of 6 (6 vs 6 vs 6) with fair skill distribution.'
+                    : 'Assign all 18 players randomly into 2 balanced squads (4 Skilled + 5 Regular per team).';
+            }
+
             if (el.btnSelectTeams) {
                 const canDraw = d.can_draw;
                 el.btnSelectTeams.disabled = !canDraw || isMatchActive;
@@ -763,41 +771,62 @@
             return;
         }
 
-        const t1 = teams[0];
-        const t2 = teams[1];
+        const is3Teams = (teams.length >= 3);
+        const maxPerTeam = is3Teams ? 6 : 9;
 
-        if (el.revealTeam1Name) el.revealTeam1Name.textContent = t1.name;
-        if (el.revealTeam2Name) el.revealTeam2Name.textContent = t2.name;
-        if (el.revealTeam1Count) el.revealTeam1Count.textContent = '0/9';
-        if (el.revealTeam2Count) el.revealTeam2Count.textContent = '0/9';
-        if (el.revealTeam1List) el.revealTeam1List.innerHTML = '';
-        if (el.revealTeam2List) el.revealTeam2List.innerHTML = '';
+        const container = document.getElementById('revealTeamsContainer');
+        if (container) {
+            container.style.gridTemplateColumns = is3Teams ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)';
+            container.innerHTML = teams.map((t, idx) => {
+                const borderColors = ['rgba(16,185,129,0.3)', 'rgba(37,99,235,0.3)', 'rgba(234,179,8,0.3)'];
+                const textColors = ['#34d399', '#60a5fa', '#facc15'];
+                const bgColors = ['rgba(16,185,129,0.06)', 'rgba(37,99,235,0.06)', 'rgba(234,179,8,0.06)'];
+                return `
+                    <div style="background:${bgColors[idx % 3]}; border:1px solid ${borderColors[idx % 3]}; border-radius:var(--radius-md); padding:0.85rem;">
+                        <div style="font-weight:800; font-size:0.95rem; color:${textColors[idx % 3]}; margin-bottom:0.5rem; display:flex; justify-content:space-between; align-items:center;">
+                            <span>${escapeHtml(t.name)}</span>
+                            <span id="revealCount_${idx}" style="font-size:0.75rem; color:var(--text-dim);">0/${maxPerTeam}</span>
+                        </div>
+                        <ul id="revealList_${idx}" style="list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:0.35rem; min-height:180px;"></ul>
+                    </div>
+                `;
+            }).join('');
+        }
+
         if (el.revealModalTitle) el.revealModalTitle.textContent = result.is_redraw ? 'Redrawing Teams...' : 'Drawing Teams...';
-        if (el.revealModalStatus) el.revealModalStatus.textContent = 'Balancing 8 Skilled and 10 Regular players across squads';
+        if (el.revealModalStatus) {
+            el.revealModalStatus.textContent = is3Teams 
+                ? 'Balancing 8 Skilled and 10 Regular players across 3 squads of 6'
+                : 'Balancing 8 Skilled and 10 Regular players across 2 squads of 9';
+        }
         if (el.btnSkipRevealAnimation) el.btnSkipRevealAnimation.style.display = 'inline-block';
         if (el.btnCloseRevealAnimation) el.btnCloseRevealAnimation.style.display = 'none';
 
         el.drawRevealModalOverlay.classList.add('active');
         revealCancelled = false;
 
+        // Build interleaved sequence of player additions
         const sequence = [];
-        const t1Skilled = [...(t1.skilled || [])];
-        const t2Skilled = [...(t2.skilled || [])];
-        const t1Regular = [...(t1.regular || [])];
-        const t2Regular = [...(t2.regular || [])];
-
-        for (let i = 0; i < 4; i++) {
-            if (t1Skilled[i]) sequence.push({ team: 1, name: t1Skilled[i], tier: 'skilled' });
-            if (t2Skilled[i]) sequence.push({ team: 2, name: t2Skilled[i], tier: 'skilled' });
+        const maxSkilled = Math.max(...teams.map(t => t.skilled?.length || 0));
+        for (let s = 0; s < maxSkilled; s++) {
+            teams.forEach((t, tIdx) => {
+                if (t.skilled && t.skilled[s]) {
+                    sequence.push({ teamIndex: tIdx, name: t.skilled[s], tier: 'skilled' });
+                }
+            });
         }
-        for (let i = 0; i < 5; i++) {
-            if (t1Regular[i]) sequence.push({ team: 1, name: t1Regular[i], tier: 'regular' });
-            if (t2Regular[i]) sequence.push({ team: 2, name: t2Regular[i], tier: 'regular' });
+
+        const maxRegular = Math.max(...teams.map(t => t.regular?.length || 0));
+        for (let r = 0; r < maxRegular; r++) {
+            teams.forEach((t, tIdx) => {
+                if (t.regular && t.regular[r]) {
+                    sequence.push({ teamIndex: tIdx, name: t.regular[r], tier: 'regular' });
+                }
+            });
         }
 
         let stepIndex = 0;
-        let t1Count = 0;
-        let t2Count = 0;
+        const teamCounts = teams.map(() => 0);
 
         function addNextPlayer() {
             if (revealCancelled || stepIndex >= sequence.length) {
@@ -815,17 +844,13 @@
                 : `<span class="tier-badge tier-regular" style="font-size:0.65rem;">Regular</span>`;
             li.innerHTML = `<span>${escapeHtml(item.name)}</span> ${tierBadge}`;
 
-            if (item.team === 1) {
-                t1Count++;
-                if (el.revealTeam1List) el.revealTeam1List.appendChild(li);
-                if (el.revealTeam1Count) el.revealTeam1Count.textContent = `${t1Count}/9`;
-            } else {
-                t2Count++;
-                if (el.revealTeam2List) el.revealTeam2List.appendChild(li);
-                if (el.revealTeam2Count) el.revealTeam2Count.textContent = `${t2Count}/9`;
-            }
+            const listEl = document.getElementById(`revealList_${item.teamIndex}`);
+            const countEl = document.getElementById(`revealCount_${item.teamIndex}`);
+            if (listEl) listEl.appendChild(li);
+            teamCounts[item.teamIndex]++;
+            if (countEl) countEl.textContent = `${teamCounts[item.teamIndex]}/${maxPerTeam}`;
 
-            revealTimer = setTimeout(addNextPlayer, 240);
+            revealTimer = setTimeout(addNextPlayer, is3Teams ? 180 : 220);
         }
 
         function finishReveal() {
@@ -839,18 +864,21 @@
                     ? `<span class="tier-badge tier-skilled" style="font-size:0.65rem;">Skilled</span>`
                     : `<span class="tier-badge tier-regular" style="font-size:0.65rem;">Regular</span>`;
                 li.innerHTML = `<span>${escapeHtml(item.name)}</span> ${tierBadge}`;
-                if (item.team === 1) {
-                    t1Count++;
-                    if (el.revealTeam1List) el.revealTeam1List.appendChild(li);
-                } else {
-                    t2Count++;
-                    if (el.revealTeam2List) el.revealTeam2List.appendChild(li);
-                }
+
+                const listEl = document.getElementById(`revealList_${item.teamIndex}`);
+                if (listEl) listEl.appendChild(li);
+                teamCounts[item.teamIndex]++;
             }
-            if (el.revealTeam1Count) el.revealTeam1Count.textContent = `9/9`;
-            if (el.revealTeam2Count) el.revealTeam2Count.textContent = `9/9`;
+            teams.forEach((t, idx) => {
+                const countEl = document.getElementById(`revealCount_${idx}`);
+                if (countEl) countEl.textContent = `${maxPerTeam}/${maxPerTeam}`;
+            });
             if (el.revealModalTitle) el.revealModalTitle.textContent = '🎉 Squads Complete!';
-            if (el.revealModalStatus) el.revealModalStatus.textContent = 'Balanced draw saved: 4 Skilled + 5 Regular per team.';
+            if (el.revealModalStatus) {
+                el.revealModalStatus.textContent = is3Teams 
+                    ? 'Balanced draw saved: 3 squads of 6 players (6 vs 6 vs 6).'
+                    : 'Balanced draw saved: 4 Skilled + 5 Regular per team.';
+            }
             if (el.btnSkipRevealAnimation) el.btnSkipRevealAnimation.style.display = 'none';
             if (el.btnCloseRevealAnimation) el.btnCloseRevealAnimation.style.display = 'inline-block';
         }
@@ -868,7 +896,7 @@
             };
         }
 
-        revealTimer = setTimeout(addNextPlayer, 250);
+        revealTimer = setTimeout(addNextPlayer, 200);
     }
 
     // Open Swap Modal
@@ -880,14 +908,17 @@
             return;
         }
 
-        const t1 = teams[0];
-        const t2 = teams[1];
-
-        // Populate Player 1 from Team 1
-        let p1Options = `<option value="">-- Choose player from ${escapeHtml(t1.name)} --</option>`;
-        (t1.players || []).forEach(p => {
-            const tierLabel = p.tier === 'skilled' ? 'Skilled' : 'Regular';
-            p1Options += `<option value="${p.id}" data-tier="${p.tier}" data-team-id="${t1.id}">${escapeHtml(p.name)} (${tierLabel})</option>`;
+        // Populate Player 1 from all assigned teams with optgroups
+        let p1Options = `<option value="">-- Choose first player to swap --</option>`;
+        teams.forEach(t => {
+            if (t.players && t.players.length > 0) {
+                p1Options += `<optgroup label="${escapeHtml(t.name)}">`;
+                t.players.forEach(p => {
+                    const tierLabel = p.tier === 'skilled' ? 'Skilled' : 'Regular';
+                    p1Options += `<option value="${p.id}" data-tier="${p.tier}" data-team-id="${t.id}" data-team-name="${escapeHtml(t.name)}">${escapeHtml(p.name)} (${tierLabel})</option>`;
+                });
+                p1Options += `</optgroup>`;
+            }
         });
 
         if (el.swapPlayer1Select) {
@@ -898,6 +929,7 @@
         if (el.swapPlayer2Select) {
             el.swapPlayer2Select.innerHTML = `<option value="">-- Select Player 1 first --</option>`;
             el.swapPlayer2Select.disabled = true;
+            el.swapPlayer2Select.value = '';
         }
 
         if (el.btnConfirmSwap) el.btnConfirmSwap.disabled = true;
@@ -905,7 +937,7 @@
         el.swapPlayersModalOverlay.classList.add('active');
     }
 
-    // Player 1 select change: dynamically filter Player 2 options to SAME TIER
+    // Player 1 select change: dynamically filter Player 2 options to SAME TIER on ANY opposing team
     function handleSwapPlayer1Change() {
         if (!el.swapPlayer1Select || !el.swapPlayer2Select) return;
         const selectedOpt = el.swapPlayer1Select.options[el.swapPlayer1Select.selectedIndex];
@@ -917,22 +949,38 @@
         }
 
         const tier = selectedOpt.getAttribute('data-tier');
+        const teamId = parseInt(selectedOpt.getAttribute('data-team-id'), 10);
         const teams = state.data?.teams || [];
-        const t2 = teams[1];
-        if (!t2) return;
 
-        // Filter players in Team 2 matching this tier
-        const matchingPlayers = (t2.players || []).filter(p => p.tier === tier);
-        const tierLabel = tier === 'skilled' ? 'Skilled' : 'Regular';
+        // Filter players in opposing teams matching this tier
+        let p2Options = `<option value="">-- Choose matching ${tier === 'skilled' ? 'Skilled' : 'Regular'} player --</option>`;
+        let matchCount = 0;
 
-        let p2Options = `<option value="">-- Choose ${tierLabel} player from ${escapeHtml(t2.name)} --</option>`;
-        matchingPlayers.forEach(p => {
-            p2Options += `<option value="${p.id}">${escapeHtml(p.name)} (${tierLabel})</option>`;
+        teams.forEach(t => {
+            if (parseInt(t.id, 10) !== teamId && t.players && t.players.length > 0) {
+                const eligible = t.players.filter(p => p.tier === tier);
+                if (eligible.length > 0) {
+                    p2Options += `<optgroup label="${escapeHtml(t.name)}">`;
+                    eligible.forEach(p => {
+                        matchCount++;
+                        p2Options += `<option value="${p.id}">${escapeHtml(p.name)} (${t.name})</option>`;
+                    });
+                    p2Options += `</optgroup>`;
+                }
+            }
         });
+
+        if (matchCount === 0) {
+            el.swapPlayer2Select.innerHTML = `<option value="">-- No matching ${tier} players on opposing teams --</option>`;
+            el.swapPlayer2Select.disabled = true;
+            if (el.btnConfirmSwap) el.btnConfirmSwap.disabled = true;
+            return;
+        }
 
         el.swapPlayer2Select.innerHTML = p2Options;
         el.swapPlayer2Select.disabled = false;
-        if (el.btnConfirmSwap) el.btnConfirmSwap.disabled = false;
+        el.swapPlayer2Select.value = '';
+        if (el.btnConfirmSwap) el.btnConfirmSwap.disabled = true;
     }
 
     // Submit Swap

@@ -211,8 +211,8 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
                         <h2 style="font-size:1.35rem; font-weight:800; margin:0 0 0.35rem; color:var(--text-primary); letter-spacing:-0.02em;">
                             Matchday Team Draw
                         </h2>
-                        <p style="font-size:0.9rem; color:var(--text-secondary); margin:0 0 1.25rem; line-height:1.45;">
-                            Assign all 18 players randomly into Runda FC and Makongeni FC with balanced skill distribution (4 Skilled + 5 Regular per team).
+                        <p id="drawHeroDescription" style="font-size:0.9rem; color:var(--text-secondary); margin:0 0 1.25rem; line-height:1.45;">
+                            Assign all 18 players randomly into balanced squads with fair skill distribution.
                         </p>
                         <div>
                             <button type="button" id="btnSelectTeams" class="btn btn-primary" style="font-size:1.05rem; padding:0.85rem 2rem; font-weight:800; display:inline-flex; align-items:center; gap:0.5rem; justify-content:center; min-height:48px;">
@@ -614,8 +614,8 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
                 Balancing 8 Skilled and 10 Regular players across squads
             </p>
 
-            <!-- Two Squad Columns during Reveal -->
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin-bottom:1.5rem; text-align:left;">
+            <!-- Dynamic Squad Columns during Reveal (2 or 3 teams) -->
+            <div id="revealTeamsContainer" style="display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin-bottom:1.5rem; text-align:left;">
                 <div style="background:rgba(16,185,129,0.06); border:1px solid rgba(16,185,129,0.25); border-radius:var(--radius-md); padding:0.85rem;">
                     <div style="font-weight:800; font-size:0.95rem; color:#34d399; margin-bottom:0.5rem; display:flex; justify-content:space-between; align-items:center;">
                         <span id="revealTeam1Name">Runda FC</span>
@@ -648,14 +648,14 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
                 <span id="swapModalIcon"></span> Swap Two Players
             </h3>
             <p style="color:var(--text-secondary); font-size:0.85rem; margin-bottom:1.25rem;">
-                Exchange two players between Runda FC and Makongeni FC. To keep fair balance, players must belong to the <strong>SAME tier</strong> (Skilled ↔ Skilled, Regular ↔ Regular).
+                Exchange two players between opposing squads. To maintain fair balance, players must belong to the <strong>SAME tier</strong> (Skilled ↔ Skilled, Regular ↔ Regular).
             </p>
 
             <form id="swapPlayersForm">
                 <div class="form-group">
-                    <label for="swapPlayer1Select" class="form-label">Player 1 (from Runda FC)</label>
+                    <label for="swapPlayer1Select" class="form-label" id="swapPlayer1Label">First Player</label>
                     <select id="swapPlayer1Select" class="form-select" required>
-                        <option value="">-- Choose player from Runda FC --</option>
+                        <option value="">-- Choose first player to swap --</option>
                     </select>
                 </div>
 
@@ -664,7 +664,7 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
                 </div>
 
                 <div class="form-group">
-                    <label for="swapPlayer2Select" class="form-label">Player 2 (from Makongeni FC - Same Tier)</label>
+                    <label for="swapPlayer2Select" class="form-label" id="swapPlayer2Label">Second Player (Opposing Squad • Same Tier)</label>
                     <select id="swapPlayer2Select" class="form-select" required disabled>
                         <option value="">-- Select Player 1 first --</option>
                     </select>
