@@ -57,6 +57,7 @@
         tabViewHistory: document.getElementById('tabViewHistory'),
 
         // Bottom Navigation Buttons
+        playerBottomNav: document.getElementById('playerBottomNav'),
         tabBtnMyTeam: document.getElementById('tabBtnMyTeam'),
         tabBtnLive: document.getElementById('tabBtnLive'),
         tabBtnTopScorers: document.getElementById('tabBtnTopScorers'),
@@ -810,6 +811,7 @@
         if (el.loadingView) el.loadingView.style.display = 'none';
         if (el.errorView) el.errorView.style.display = 'none';
         if (el.appView) el.appView.style.display = 'block';
+        if (el.playerBottomNav) el.playerBottomNav.style.display = 'grid';
     }
 
     function handleInitialRetry(retryFn) {
@@ -827,6 +829,7 @@
     function showError(title, message, showRetry = false) {
         if (el.loadingView) el.loadingView.style.display = 'none';
         if (el.appView) el.appView.style.display = 'none';
+        if (el.playerBottomNav) el.playerBottomNav.style.display = 'none';
         if (el.errorView) {
             el.errorView.style.display = 'block';
             const errorTitle = document.getElementById('errorTitle');

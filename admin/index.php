@@ -14,8 +14,8 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#080c14">
     <title>Turf Teams - Match Control Center</title>
-    <link rel="stylesheet" href="../assets/css/style.css">
-    <script src="../assets/js/icons.js"></script>
+    <link rel="stylesheet" href="../assets/css/style.css?v=20261201c">
+    <script src="../assets/js/icons.js?v=20261201c"></script>
     <style>
         .admin-nav {
             display: flex;
@@ -793,8 +793,8 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
     </script>
 
     <!-- Admin Application Scripts -->
-    <script src="../assets/js/admin.js"></script>
-    <script src="../assets/js/admin_match.js"></script>
-    <script src="../assets/js/history.js"></script>
+    <script src="../assets/js/admin.js?v=20261201c"></script>
+    <script src="../assets/js/admin_match.js?v=20261201c"></script>
+    <script src="../assets/js/history.js?v=20261201c"></script>
 </body>
 </html>

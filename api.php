@@ -49,7 +49,10 @@ function handleStatus(PDO $pdo, array $viewer): void {
 
     // Calculate Personal Stats for the viewer
     // 1. Total goals (excluding own goals)
-    $goalsStmt = $pdo->prepare("SELECT COUNT(*) FROM goals WHERE player_id = ? AND is_own_goal = 0");
+    $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+    $ogFalse = ($driver === 'pgsql') ? 'is_own_goal = FALSE' : 'is_own_goal = 0';
+
+    $goalsStmt = $pdo->prepare("SELECT COUNT(*) FROM goals WHERE player_id = ? AND {$ogFalse}");
     $goalsStmt->execute([$viewerId]);
     $personalGoals = (int)$goalsStmt->fetchColumn();
 
@@ -235,17 +238,21 @@ function handleTopScorers(PDO $pdo, array $viewer, array $jsonInput): void {
     $allPlayers = $pdo->query("SELECT id, name FROM players ORDER BY name ASC")->fetchAll(PDO::FETCH_ASSOC);
 
     // 2. Fetch goals by player (excluding own goals)
+    $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+    $ogFalse = ($driver === 'pgsql') ? 'is_own_goal = FALSE' : 'is_own_goal = 0';
+    $ogTrue  = ($driver === 'pgsql') ? 'g.is_own_goal = TRUE' : 'g.is_own_goal = 1';
+
     $goalsByPlayer = [];
     if ($scope === 'last_match') {
         if ($targetMatchId) {
-            $stmtGoals = $pdo->prepare("SELECT player_id, COUNT(*) as goals FROM goals WHERE is_own_goal = 0 AND match_id = ? GROUP BY player_id");
+            $stmtGoals = $pdo->prepare("SELECT player_id, COUNT(*) as goals FROM goals WHERE {$ogFalse} AND match_id = ? GROUP BY player_id");
             $stmtGoals->execute([$targetMatchId]);
             while ($r = $stmtGoals->fetch(PDO::FETCH_ASSOC)) {
                 $goalsByPlayer[(int)$r['player_id']] = (int)$r['goals'];
             }
         }
     } else {
-        $stmtGoals = $pdo->query("SELECT player_id, COUNT(*) as goals FROM goals WHERE is_own_goal = 0 GROUP BY player_id");
+        $stmtGoals = $pdo->query("SELECT player_id, COUNT(*) as goals FROM goals WHERE {$ogFalse} GROUP BY player_id");
         while ($r = $stmtGoals->fetch(PDO::FETCH_ASSOC)) {
             $goalsByPlayer[(int)$r['player_id']] = (int)$r['goals'];
         }
@@ -331,7 +338,7 @@ function handleTopScorers(PDO $pdo, array $viewer, array $jsonInput): void {
         SELECT p.id, p.name, COUNT(*) as own_goals
         FROM goals g
         JOIN players p ON g.player_id = p.id
-        WHERE g.is_own_goal = 1
+        WHERE {$ogTrue}
         GROUP BY p.id, p.name
         ORDER BY own_goals DESC, p.name ASC
     ");

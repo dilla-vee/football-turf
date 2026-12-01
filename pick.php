@@ -16,8 +16,8 @@ $token = trim($_GET['t'] ?? '');
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#080c14">
     <title>Turf Teams - Player Hub</title>
-    <link rel="stylesheet" href="assets/css/style.css">
-    <script src="assets/js/icons.js"></script>
+    <link rel="stylesheet" href="assets/css/style.css?v=20261201c">
+    <script src="assets/js/icons.js?v=20261201c"></script>
 </head>
 <body>
     <!-- Reconnecting / Offline Banner -->
@@ -281,7 +281,7 @@ $token = trim($_GET['t'] ?? '');
     </div>
 
     <!-- Sticky Bottom Navigation Bar -->
-    <nav class="bottom-nav-bar" id="playerBottomNav" role="navigation" aria-label="Player Hub Navigation">
+    <nav class="bottom-nav-bar" id="playerBottomNav" role="navigation" aria-label="Player Hub Navigation" style="display:none;">
         <button type="button" class="bottom-tab-btn active" data-tab="my_team" id="tabBtnMyTeam">
             <span class="bottom-tab-icon" id="tabIconMyTeam"></span>
             <span>My Team</span>
@@ -304,7 +304,7 @@ $token = trim($_GET['t'] ?? '');
     </nav>
 
     <!-- Application Scripts -->
-    <script src="assets/js/app.js"></script>
+    <script src="assets/js/app.js?v=20261201c"></script>
     <script>
         document.addEventListener('DOMContentLoaded', () => {
             if (window.TurfIcons) {
