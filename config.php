@@ -144,6 +144,8 @@ function ensureDatabaseTeamSupport(PDO $pdo): void {
     $ensured = true;
 
     try {
+        ensureMatchArchiveTables($pdo);
+
         // Ensure team_mode setting exists
         $stmt = $pdo->prepare("SELECT COUNT(*) FROM settings WHERE setting_key = 'team_mode'");
         $stmt->execute();
@@ -268,6 +270,253 @@ function ensureMatchHistoryTables(PDO $pdo): void {
         }
     } catch (Throwable $e) {
         // Non-blocking fallback
+    }
+}
+
+/**
+ * Auto-ensures match archive tables (matches, match_players, goals.match_id) exist across MySQL, PostgreSQL and SQLite.
+ */
+function ensureMatchArchiveTables(PDO $pdo): void {
+    static $ensured = false;
+    if ($ensured) return;
+    $ensured = true;
+
+    try {
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+
+        if ($driver === 'pgsql') {
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS matches (
+                    id SERIAL PRIMARY KEY,
+                    played_on DATE NOT NULL DEFAULT CURRENT_DATE,
+                    started_at TIMESTAMPTZ NULL,
+                    ended_at TIMESTAMPTZ NULL,
+                    duration_seconds INT NOT NULL DEFAULT 0,
+                    runda_score INT NOT NULL DEFAULT 0,
+                    makongeni_score INT NOT NULL DEFAULT 0,
+                    winner VARCHAR(50) NULL,
+                    status VARCHAR(20) NOT NULL DEFAULT 'finished',
+                    team_mode VARCHAR(16) NOT NULL DEFAULT '2_teams',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_matches_played ON matches (played_on);
+                CREATE INDEX IF NOT EXISTS idx_matches_status ON matches (status);
+
+                CREATE TABLE IF NOT EXISTS match_players (
+                    match_id INT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+                    player_id INT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+                    team_id INT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+                    PRIMARY KEY (match_id, player_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_mp_match ON match_players(match_id);
+                CREATE INDEX IF NOT EXISTS idx_mp_player ON match_players(player_id);
+
+                DO $$ 
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'goals' AND column_name = 'match_id') THEN
+                        ALTER TABLE goals ADD COLUMN match_id INT NULL REFERENCES matches(id) ON DELETE CASCADE;
+                        CREATE INDEX IF NOT EXISTS idx_goals_match_player ON goals(match_id, player_id);
+                    END IF;
+                END $$;
+            ");
+        } else {
+            // MySQL and SQLite
+            $autoInc = ($driver === 'sqlite') ? 'AUTOINCREMENT' : 'AUTO_INCREMENT';
+            $dtType = ($driver === 'sqlite') ? 'TEXT' : 'DATETIME';
+            $dType = ($driver === 'sqlite') ? 'TEXT' : 'DATE';
+            $engine = ($driver === 'mysql') ? 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci' : '';
+            $nowDefault = ($driver === 'sqlite') ? 'TEXT DEFAULT CURRENT_TIMESTAMP' : 'DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP';
+
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS matches (
+                    id INTEGER PRIMARY KEY {$autoInc},
+                    played_on {$dType} NOT NULL,
+                    started_at {$dtType} NULL,
+                    ended_at {$dtType} NULL,
+                    duration_seconds INT NOT NULL DEFAULT 0,
+                    runda_score INT NOT NULL DEFAULT 0,
+                    makongeni_score INT NOT NULL DEFAULT 0,
+                    winner VARCHAR(50) NULL,
+                    status VARCHAR(20) NOT NULL DEFAULT 'finished',
+                    team_mode VARCHAR(16) NOT NULL DEFAULT '2_teams',
+                    created_at {$nowDefault}
+                ) {$engine}
+            ");
+
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS match_players (
+                    match_id INT NOT NULL,
+                    player_id INT NOT NULL,
+                    team_id INT NOT NULL,
+                    PRIMARY KEY (match_id, player_id)
+                ) {$engine}
+            ");
+
+            // Ensure goals.match_id column exists
+            $hasMatchId = false;
+            if ($driver === 'mysql') {
+                $cols = $pdo->query("SHOW COLUMNS FROM goals LIKE 'match_id'")->fetchAll();
+                $hasMatchId = !empty($cols);
+            } else {
+                try {
+                    $pdo->query("SELECT match_id FROM goals LIMIT 1");
+                    $hasMatchId = true;
+                } catch (Throwable $e) {
+                    $hasMatchId = false;
+                }
+            }
+
+            if (!$hasMatchId) {
+                $pdo->exec("ALTER TABLE goals ADD COLUMN match_id INT NULL AFTER id");
+                try {
+                    $pdo->exec("CREATE INDEX idx_goals_match_player ON goals (match_id, player_id)");
+                } catch (Throwable $e) {}
+            }
+        }
+
+        // Ensure settings
+        $settingsNeeded = [
+            'next_match_date' => '',
+            'active_match_id' => '',
+        ];
+        foreach ($settingsNeeded as $k => $v) {
+            $check = $pdo->prepare("SELECT COUNT(*) FROM settings WHERE setting_key = ?");
+            $check->execute([$k]);
+            if ((int)$check->fetchColumn() === 0) {
+                $ins = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)");
+                $ins->execute([$k, $v]);
+            }
+        }
+    } catch (Throwable $e) {
+        // Non-blocking fallback
+    }
+}
+
+/**
+ * Returns current active match ID if any.
+ */
+function getActiveMatchId(PDO $pdo): ?int {
+    ensureMatchArchiveTables($pdo);
+    try {
+        $stmt = $pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = 'active_match_id' LIMIT 1");
+        $stmt->execute();
+        $val = $stmt->fetchColumn();
+        return ($val !== false && is_numeric($val) && (int)$val > 0) ? (int)$val : null;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+/**
+ * Sets current active match ID in settings.
+ */
+function setActiveMatchId(PDO $pdo, ?int $matchId): void {
+    ensureMatchArchiveTables($pdo);
+    try {
+        $val = ($matchId !== null && $matchId > 0) ? (string)$matchId : '';
+        $stmt = $pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'active_match_id'");
+        $stmt->execute([$val]);
+    } catch (Throwable $e) {
+        // Non-blocking
+    }
+}
+
+/**
+ * Recomputes runda_score, makongeni_score, and winner for a match based on its goals.
+ */
+function recomputeMatchScores(PDO $pdo, int $matchId): array {
+    ensureMatchArchiveTables($pdo);
+    if ($matchId <= 0) {
+        return ['runda_score' => 0, 'makongeni_score' => 0, 'winner' => 'Draw'];
+    }
+
+    try {
+        // Fetch teams to identify team names & IDs
+        $teamsStmt = $pdo->query("SELECT id, name FROM teams ORDER BY id ASC");
+        $teams = $teamsStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $rundaId = 1;
+        $makoId = 2;
+        foreach ($teams as $t) {
+            if (stripos($t['name'], 'runda') !== false) $rundaId = (int)$t['id'];
+            if (stripos($t['name'], 'makongeni') !== false) $makoId = (int)$t['id'];
+        }
+
+        // Count goals credited to each team
+        $stmt = $pdo->prepare("SELECT team_id, COUNT(*) as score FROM goals WHERE match_id = ? GROUP BY team_id");
+        $stmt->execute([$matchId]);
+        $scoresByTeam = [];
+        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            $scoresByTeam[(int)$row['team_id']] = (int)$row['score'];
+        }
+
+        $rundaScore = $scoresByTeam[$rundaId] ?? 0;
+        $makoScore = $scoresByTeam[$makoId] ?? 0;
+
+        $winner = 'Draw';
+        if ($rundaScore > $makoScore) {
+            $winner = 'Runda FC';
+        } elseif ($makoScore > $rundaScore) {
+            $winner = 'Makongeni FC';
+        }
+
+        // Update match record
+        $upd = $pdo->prepare("UPDATE matches SET runda_score = ?, makongeni_score = ?, winner = ? WHERE id = ?");
+        $upd->execute([$rundaScore, $makoScore, $winner, $matchId]);
+
+        return [
+            'runda_score' => $rundaScore,
+            'makongeni_score' => $makoScore,
+            'winner' => $winner
+        ];
+    } catch (Throwable $e) {
+        return ['runda_score' => 0, 'makongeni_score' => 0, 'winner' => 'Draw'];
+    }
+}
+
+/**
+ * Returns head-to-head summary across all finished matches.
+ */
+function getHeadToHeadSummary(PDO $pdo): array {
+    ensureMatchArchiveTables($pdo);
+    try {
+        $stmt = $pdo->query("SELECT winner, runda_score, makongeni_score FROM matches WHERE status = 'finished'");
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $rundaWins = 0;
+        $makoWins = 0;
+        $draws = 0;
+        $totalGoals = 0;
+
+        foreach ($rows as $r) {
+            $w = $r['winner'] ?? '';
+            if (stripos($w, 'runda') !== false) {
+                $rundaWins++;
+            } elseif (stripos($w, 'makongeni') !== false) {
+                $makoWins++;
+            } else {
+                $draws++;
+            }
+            $totalGoals += (int)$r['runda_score'] + (int)$r['makongeni_score'];
+        }
+
+        return [
+            'total_matches' => count($rows),
+            'runda_wins' => $rundaWins,
+            'makongeni_wins' => $makoWins,
+            'draws' => $draws,
+            'total_goals' => $totalGoals
+        ];
+    } catch (Throwable $e) {
+        return [
+            'total_matches' => 0,
+            'runda_wins' => 0,
+            'makongeni_wins' => 0,
+            'draws' => 0,
+            'total_goals' => 0
+        ];
     }
 }
 
@@ -664,7 +913,10 @@ function performSwapPlayers(PDO $pdo, int $player1Id, int $player2Id): array {
  */
 function performResetTeams(PDO $pdo): void {
     ensureDrawSettings($pdo);
-    $pdo->beginTransaction();
+    $ownTx = !$pdo->inTransaction();
+    if ($ownTx) {
+        $pdo->beginTransaction();
+    }
 
     try {
         $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
@@ -686,9 +938,11 @@ function performResetTeams(PDO $pdo): void {
         $upd->execute(['', 'drawn_at']);
         $upd->execute(['0', 'redraw_count']);
 
-        $pdo->commit();
+        if ($ownTx && $pdo->inTransaction()) {
+            $pdo->commit();
+        }
     } catch (Throwable $e) {
-        if ($pdo->inTransaction()) {
+        if ($ownTx && $pdo->inTransaction()) {
             $pdo->rollBack();
         }
         throw $e;

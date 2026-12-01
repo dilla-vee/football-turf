@@ -7,122 +7,144 @@
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../db.php';
 
-session_start();
+if (empty($GLOBALS['TURF_SKIP_API_DISPATCH'])) {
+    session_start();
 
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-cache, no-store, must-revalidate');
-
-$action = $_GET['action'] ?? ($_POST['action'] ?? '');
-
-try {
-    $pdo = getDb();
-
-    // Public actions (Authentication)
-    if ($action === 'login') {
-        handleLogin();
-        exit;
+    if (!headers_sent()) {
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-cache, no-store, must-revalidate');
     }
 
-    if ($action === 'logout') {
-        handleLogout();
-        exit;
+    $action = $_GET['action'] ?? ($_POST['action'] ?? '');
+
+    try {
+        $pdo = getDb();
+
+        // Public actions (Authentication)
+        if ($action === 'login') {
+            handleLogin();
+            exit;
+        }
+
+        if ($action === 'logout') {
+            handleLogout();
+            exit;
+        }
+
+        // Protected actions require valid session
+        if (!isAdminAuthenticated()) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'error' => 'Unauthorized. Please log in as admin.']);
+            exit;
+        }
+
+        switch ($action) {
+            case 'check_auth':
+                echo json_encode(['success' => true, 'authenticated' => true]);
+                break;
+
+            case 'dashboard_data':
+                handleDashboardData($pdo);
+                break;
+
+            case 'add_player':
+                handleAddPlayer($pdo);
+                break;
+
+            case 'edit_player':
+                handleEditPlayer($pdo);
+                break;
+
+            case 'delete_player':
+                handleDeletePlayer($pdo);
+                break;
+
+            case 'reset_player':
+                handleResetPlayer($pdo);
+                break;
+
+            case 'reset_all':
+                handleResetAll($pdo);
+                break;
+
+            case 'select_teams':
+                handleSelectTeams($pdo);
+                break;
+
+            case 'redraw_teams':
+                handleRedrawTeams($pdo);
+                break;
+
+            case 'swap_players':
+                handleSwapPlayers($pdo);
+                break;
+
+            case 'reset_teams':
+                handleResetTeams($pdo);
+                break;
+
+            case 'toggle_lock':
+                handleToggleLock($pdo);
+                break;
+
+            case 'set_base_url':
+                handleSetBaseUrl($pdo);
+                break;
+
+            case 'set_team_mode':
+                handleSetTeamMode($pdo);
+                break;
+
+            case 'update_team_names':
+                handleUpdateTeamNames($pdo);
+                break;
+
+            case 'matches':
+                handleAdminMatches($pdo);
+                break;
+
+            case 'match_edit_goal':
+                handleAdminMatchEditGoal($pdo);
+                break;
+
+            case 'match_delete_goal':
+                handleAdminMatchDeleteGoal($pdo);
+                break;
+
+            case 'set_next_match':
+                handleAdminSetNextMatch($pdo);
+                break;
+
+            case 'match_history':
+                handleAdminMatchHistory($pdo);
+                break;
+
+            case 'set_motm':
+                handleAdminSetMotm($pdo);
+                break;
+
+            case 'delete_match':
+                handleAdminDeleteMatch($pdo);
+                break;
+
+            default:
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'Invalid action']);
+                break;
+        }
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(['success' => false, 'error' => 'Server error: ' . $e->getMessage()]);
     }
-
-    // Protected actions require valid session
-    if (!isAdminAuthenticated()) {
-        http_response_code(401);
-        echo json_encode(['success' => false, 'error' => 'Unauthorized. Please log in as admin.']);
-        exit;
-    }
-
-    switch ($action) {
-        case 'check_auth':
-            echo json_encode(['success' => true, 'authenticated' => true]);
-            break;
-
-        case 'dashboard_data':
-            handleDashboardData($pdo);
-            break;
-
-        case 'add_player':
-            handleAddPlayer($pdo);
-            break;
-
-        case 'edit_player':
-            handleEditPlayer($pdo);
-            break;
-
-        case 'delete_player':
-            handleDeletePlayer($pdo);
-            break;
-
-        case 'reset_player':
-            handleResetPlayer($pdo);
-            break;
-
-        case 'reset_all':
-            handleResetAll($pdo);
-            break;
-
-        case 'select_teams':
-            handleSelectTeams($pdo);
-            break;
-
-        case 'redraw_teams':
-            handleRedrawTeams($pdo);
-            break;
-
-        case 'swap_players':
-            handleSwapPlayers($pdo);
-            break;
-
-        case 'reset_teams':
-            handleResetTeams($pdo);
-            break;
-
-        case 'toggle_lock':
-            handleToggleLock($pdo);
-            break;
-
-        case 'set_base_url':
-            handleSetBaseUrl($pdo);
-            break;
-
-        case 'set_team_mode':
-            handleSetTeamMode($pdo);
-            break;
-
-        case 'update_team_names':
-            handleUpdateTeamNames($pdo);
-            break;
-
-        case 'match_history':
-            handleAdminMatchHistory($pdo);
-            break;
-
-        case 'set_motm':
-            handleAdminSetMotm($pdo);
-            break;
-
-        case 'delete_match':
-            handleAdminDeleteMatch($pdo);
-            break;
-
-        default:
-            http_response_code(400);
-            echo json_encode(['success' => false, 'error' => 'Invalid action']);
-            break;
-    }
-} catch (Throwable $e) {
-    http_response_code(500);
-    echo json_encode(['success' => false, 'error' => 'Server error: ' . $e->getMessage()]);
 }
 
 /**
  * Check admin session
  */
-function isAdminAuthenticated(): bool {
-    return !empty($_SESSION[ADMIN_SESSION_KEY]);
+if (!function_exists('isAdminAuthenticated')) {
+    function isAdminAuthenticated(): bool {
+        return !empty($_SESSION[ADMIN_SESSION_KEY]);
+    }
 }
 
 /**
@@ -489,14 +511,217 @@ function handleResetPlayer(PDO $pdo): void {
 }
 
 /**
- * Reset ALL players' picks
+ * Reset ALL players' picks & complete history wipe (requires typed-word 'RESET')
  */
 function handleResetAll(PDO $pdo): void {
-    performResetTeams($pdo);
+    $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
+    $confirm = trim($input['confirm'] ?? ($_POST['confirm'] ?? ''));
+
+    if ($confirm !== 'RESET') {
+        http_response_code(400);
+        echo json_encode([
+            'success' => false,
+            'error' => "Action cancelled. You must type 'RESET' exactly to wipe all match history and reset the system."
+        ]);
+        return;
+    }
+
+    ensureMatchArchiveTables($pdo);
+    ensureDrawSettings($pdo);
+
+    $pdo->beginTransaction();
+    try {
+        // 1. Wipe match archiving tables
+        $pdo->exec("DELETE FROM match_players");
+        $pdo->exec("DELETE FROM goals");
+        $pdo->exec("DELETE FROM matches");
+
+        // 2. Wipe legacy match history if present
+        try {
+            $pdo->exec("DELETE FROM match_history_goals");
+            $pdo->exec("DELETE FROM match_history");
+        } catch (Throwable $e) {}
+
+        // 3. Reset match state & lock first so team reset succeeds from any state
+        $pdo->exec("UPDATE match_state SET state = 'setup', started_at = NULL, ended_at = NULL WHERE id = 1");
+        $pdo->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'picking_locked'");
+        setActiveMatchId($pdo, null);
+
+        // 4. Clear player assignments and draw flags
+        $pdo->exec("UPDATE players SET team_id = NULL, picked_at = NULL");
+        $upd = $pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = ?");
+        $upd->execute(['0', 'teams_drawn']);
+        $upd->execute(['', 'drawn_at']);
+        $upd->execute(['0', 'redraw_count']);
+
+        $pdo->commit();
+
+        echo json_encode([
+            'success' => true,
+            'message' => "Complete system reset successful! All match history, goals, and squad draws have been wiped."
+        ]);
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        http_response_code(500);
+        echo json_encode(['success' => false, 'error' => 'Reset failed: ' . $e->getMessage()]);
+    }
+}
+
+/**
+ * Admin Matches: List all matches with their goals and squad snapshots
+ */
+function handleAdminMatches(PDO $pdo): void {
+    ensureMatchArchiveTables($pdo);
+
+    $matchesStmt = $pdo->query("SELECT * FROM matches ORDER BY id DESC");
+    $rawMatches = $matchesStmt ? $matchesStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+
+    $matches = [];
+    foreach ($rawMatches as $m) {
+        $mid = (int)$m['id'];
+        $durationSec = (int)$m['duration_seconds'];
+
+        // Fetch goals for this match
+        $gStmt = $pdo->prepare("
+            SELECT g.id, g.team_id, t.name as credited_team_name, g.player_id, p.name as player_name, g.is_own_goal, g.match_minute, g.match_second
+            FROM goals g
+            JOIN players p ON g.player_id = p.id
+            JOIN teams t ON g.team_id = t.id
+            WHERE g.match_id = ?
+            ORDER BY g.match_minute ASC, g.match_second ASC, g.id ASC
+        ");
+        $gStmt->execute([$mid]);
+        $goals = $gStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $goalsFormatted = [];
+        foreach ($goals as $g) {
+            $goalsFormatted[] = [
+                'id' => (int)$g['id'],
+                'player_id' => (int)$g['player_id'],
+                'player_name' => $g['player_name'],
+                'team_id' => (int)$g['team_id'],
+                'credited_team_name' => $g['credited_team_name'],
+                'is_own_goal' => (bool)$g['is_own_goal'],
+                'match_minute' => (int)$g['match_minute'],
+                'match_second' => (int)$g['match_second'],
+                'time_formatted' => sprintf("%02d:%02d", (int)$g['match_minute'], (int)$g['match_second'])
+            ];
+        }
+
+        // Fetch squads
+        $mpStmt = $pdo->prepare("
+            SELECT mp.team_id, t.name as team_name, p.id as player_id, p.name as player_name
+            FROM match_players mp
+            JOIN players p ON mp.player_id = p.id
+            JOIN teams t ON mp.team_id = t.id
+            WHERE mp.match_id = ?
+            ORDER BY t.id ASC, p.name ASC
+        ");
+        $mpStmt->execute([$mid]);
+        $squads = $mpStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $matches[] = [
+            'id' => $mid,
+            'played_on' => $m['played_on'],
+            'played_on_formatted' => date('M j, Y', strtotime($m['played_on'])),
+            'started_at' => $m['started_at'],
+            'ended_at' => $m['ended_at'],
+            'duration_seconds' => $durationSec,
+            'duration_formatted' => sprintf("%02d:%02d", floor($durationSec / 60), $durationSec % 60),
+            'runda_score' => (int)$m['runda_score'],
+            'makongeni_score' => (int)$m['makongeni_score'],
+            'winner' => $m['winner'] ?: 'Draw',
+            'status' => $m['status'],
+            'team_mode' => $m['team_mode'],
+            'goals' => $goalsFormatted,
+            'squads' => $squads
+        ];
+    }
+
+    $stmtNext = $pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = 'next_match_date' LIMIT 1");
+    $stmtNext->execute();
+    $nextMatchDate = $stmtNext->fetchColumn() ?: '';
+
     echo json_encode([
         'success' => true,
-        'message' => "All player picks and team draw assignments have been reset."
+        'matches' => $matches,
+        'next_match_date' => $nextMatchDate
     ]);
+}
+
+/**
+ * Admin: Edit goal minute in any match
+ */
+function handleAdminMatchEditGoal(PDO $pdo): void {
+    $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
+    $goalId = (int)($input['goal_id'] ?? 0);
+    $minute = isset($input['match_minute']) ? (int)$input['match_minute'] : -1;
+    $second = isset($input['match_second']) ? (int)$input['match_second'] : 0;
+
+    if ($goalId <= 0 || $minute < 0) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'Valid goal ID and minute (>= 0) are required.']);
+        return;
+    }
+
+    $second = max(0, min(59, $second));
+    $upd = $pdo->prepare("UPDATE goals SET match_minute = ?, match_second = ? WHERE id = ?");
+    $upd->execute([$minute, $second, $goalId]);
+
+    echo json_encode(['success' => true, 'message' => "Goal updated to {$minute}'"]);
+}
+
+/**
+ * Admin: Delete goal from any match and recompute score
+ */
+function handleAdminMatchDeleteGoal(PDO $pdo): void {
+    $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
+    $goalId = (int)($input['goal_id'] ?? 0);
+
+    if ($goalId <= 0) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'Valid goal ID is required.']);
+        return;
+    }
+
+    $fetchStmt = $pdo->prepare("SELECT match_id FROM goals WHERE id = ?");
+    $fetchStmt->execute([$goalId]);
+    $matchId = (int)$fetchStmt->fetchColumn();
+
+    $del = $pdo->prepare("DELETE FROM goals WHERE id = ?");
+    $del->execute([$goalId]);
+
+    $newScores = ['runda_score' => 0, 'makongeni_score' => 0, 'winner' => 'Draw'];
+    if ($matchId > 0) {
+        $newScores = recomputeMatchScores($pdo, $matchId);
+    }
+
+    echo json_encode([
+        'success' => true,
+        'message' => 'Goal deleted and match score recomputed.',
+        'match_id' => $matchId,
+        'scores' => $newScores
+    ]);
+}
+
+/**
+ * Admin: Set next match date
+ */
+function handleAdminSetNextMatch(PDO $pdo): void {
+    $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
+    $nextDate = trim($input['next_match_date'] ?? '');
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM settings WHERE setting_key = 'next_match_date'");
+    $stmt->execute();
+    if ((int)$stmt->fetchColumn() === 0) {
+        $ins = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES ('next_match_date', ?)");
+        $ins->execute([$nextDate]);
+    } else {
+        $upd = $pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'next_match_date'");
+        $upd->execute([$nextDate]);
+    }
+
+    echo json_encode(['success' => true, 'message' => 'Next match date updated.', 'next_match_date' => $nextDate]);
 }
 
 /**

@@ -580,6 +580,7 @@
                 state.data = data;
                 renderAdminMatch();
                 notifyToast(data.message || 'Goal recorded!', 'success');
+                window.dispatchEvent(new CustomEvent('turf:matchUpdated'));
             } else {
                 notifyToast(data.error || 'Failed to record goal', 'error');
             }
@@ -669,6 +670,7 @@
                 state.data = data;
                 renderAdminMatch();
                 notifyToast(data.message || 'Match is now LIVE!', 'success');
+                window.dispatchEvent(new CustomEvent('turf:matchUpdated'));
             } else {
                 notifyToast(data.error || 'Cannot start match', 'error');
             }
@@ -850,6 +852,7 @@
                 state.data = data;
                 renderAdminMatch();
                 notifyToast(data.message || 'Match finished!', 'success');
+                window.dispatchEvent(new CustomEvent('turf:matchUpdated'));
             } else {
                 notifyToast(data.error || 'Failed to end match', 'error');
             }
@@ -935,6 +938,7 @@
                 if (window.TurfHistory && typeof window.TurfHistory.fetchHistory === 'function') {
                     window.TurfHistory.fetchHistory();
                 }
+                window.dispatchEvent(new CustomEvent('turf:matchUpdated'));
             } else {
                 notifyToast(data.error || 'Failed to start new match', 'error');
             }

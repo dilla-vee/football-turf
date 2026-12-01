@@ -125,7 +125,19 @@
         swapPlayer1Select: document.getElementById('swapPlayer1Select'),
         swapPlayer2Select: document.getElementById('swapPlayer2Select'),
         btnCancelSwap: document.getElementById('btnCancelSwap'),
-        btnConfirmSwap: document.getElementById('btnConfirmSwap')
+        btnConfirmSwap: document.getElementById('btnConfirmSwap'),
+
+        // Next Match & Matches Management
+        nextMatchDateInput: document.getElementById('nextMatchDateInput'),
+        saveNextMatchDateBtn: document.getElementById('saveNextMatchDateBtn'),
+        adminMatchesListContainer: document.getElementById('adminMatchesListContainer'),
+        btnRefreshAdminMatches: document.getElementById('btnRefreshAdminMatches'),
+
+        // Strict Typed-Word Reset Modal
+        typedResetModalOverlay: document.getElementById('typedResetModalOverlay'),
+        typedResetConfirmInput: document.getElementById('typedResetConfirmInput'),
+        btnCancelTypedReset: document.getElementById('btnCancelTypedReset'),
+        btnConfirmTypedReset: document.getElementById('btnConfirmTypedReset')
     };
 
     // Initialize
@@ -154,15 +166,44 @@
 
         if (el.resetAllBtn) {
             el.resetAllBtn.addEventListener('click', () => {
-                openAdminConfirm(
-                    'Reset ALL Player Picks?',
-                    'This will clear team assignments for all 18 players. Tokens and player profiles will remain intact.',
-                    handleResetAllPicks,
-                    'Reset Everything',
-                    'btn-danger'
-                );
+                if (el.typedResetConfirmInput) el.typedResetConfirmInput.value = '';
+                if (el.btnConfirmTypedReset) el.btnConfirmTypedReset.disabled = true;
+                if (el.typedResetModalOverlay) el.typedResetModalOverlay.classList.add('active');
             });
         }
+
+        if (el.btnCancelTypedReset) {
+            el.btnCancelTypedReset.addEventListener('click', () => {
+                if (el.typedResetModalOverlay) el.typedResetModalOverlay.classList.remove('active');
+            });
+        }
+
+        if (el.typedResetConfirmInput) {
+            el.typedResetConfirmInput.addEventListener('input', (e) => {
+                const val = e.target.value.trim();
+                if (el.btnConfirmTypedReset) {
+                    el.btnConfirmTypedReset.disabled = (val !== 'RESET');
+                }
+            });
+        }
+
+        if (el.btnConfirmTypedReset) {
+            el.btnConfirmTypedReset.addEventListener('click', handleResetAllWithConfirm);
+        }
+
+        if (el.saveNextMatchDateBtn) {
+            el.saveNextMatchDateBtn.addEventListener('click', handleSaveNextMatchDate);
+        }
+
+        if (el.btnRefreshAdminMatches) {
+            el.btnRefreshAdminMatches.addEventListener('click', () => {
+                fetchAdminMatches();
+            });
+        }
+
+        window.addEventListener('turf:matchUpdated', () => {
+            if (state.authenticated) fetchAdminMatches();
+        });
 
         if (el.exportWhatsAppBtn) {
             el.exportWhatsAppBtn.addEventListener('click', handleOpenExportModal);
@@ -259,7 +300,7 @@
         }
 
         // Close modals on overlay backdrop tap
-        [el.adminModalOverlay, el.exportModalOverlay, el.editModalOverlay, el.editTeamNamesModalOverlay, el.swapPlayersModalOverlay].forEach(overlay => {
+        [el.adminModalOverlay, el.exportModalOverlay, el.editModalOverlay, el.editTeamNamesModalOverlay, el.swapPlayersModalOverlay, el.typedResetModalOverlay].forEach(overlay => {
             if (overlay) {
                 overlay.addEventListener('click', (e) => {
                     if (e.target === overlay) {
@@ -300,6 +341,7 @@
         if (el.loginView) el.loginView.style.display = 'none';
         if (el.dashboardView) el.dashboardView.style.display = 'block';
         fetchDashboardData();
+        fetchAdminMatches();
         startPolling();
     }
 
@@ -1282,23 +1324,241 @@
         }
     }
 
-    // Reset All Picks
-    async function handleResetAllPicks() {
-        closeAdminModal();
+    // Reset Everything with Typed-Word Confirmation
+    async function handleResetAllWithConfirm() {
+        if (!el.typedResetConfirmInput || el.typedResetConfirmInput.value.trim() !== 'RESET') {
+            showToast("Please type 'RESET' exactly to confirm.", 'warning');
+            return;
+        }
+        if (el.typedResetModalOverlay) el.typedResetModalOverlay.classList.remove('active');
+
         try {
             const res = await fetch('api.php?action=reset_all', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' }
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ confirm: 'RESET' })
             });
             const result = await res.json();
             if (result.success) {
                 showToast(result.message, 'success');
                 await fetchDashboardData();
+                fetchAdminMatches();
             } else {
-                showToast(result.error || 'Failed to reset all picks', 'error');
+                showToast(result.error || 'Failed to reset all data', 'error');
             }
         } catch (err) {
-            showToast('Network error during reset all', 'error');
+            showToast('Network error during reset', 'error');
+        }
+    }
+
+    // Save Next Match Date
+    async function handleSaveNextMatchDate() {
+        if (!el.nextMatchDateInput) return;
+        const val = el.nextMatchDateInput.value.trim();
+        try {
+            const res = await fetch('api.php?action=set_next_match', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ next_match_date: val })
+            });
+            const result = await res.json();
+            if (result.success) {
+                showToast('Next match date updated for all players!', 'success');
+            } else {
+                showToast(result.error || 'Failed to save next match date', 'error');
+            }
+        } catch (err) {
+            showToast('Network error saving next match date', 'error');
+        }
+    }
+
+    // Fetch and render Admin Matches with Goal Editor
+    const expandedAdminMatches = new Set();
+
+    async function fetchAdminMatches() {
+        if (!el.adminMatchesListContainer) return;
+        try {
+            const res = await fetch('api.php?action=matches');
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                el.adminMatchesListContainer.innerHTML = `<div style="text-align:center; padding:1.5rem; color:var(--text-dim);">${escapeHtml(data.error || 'No matches found.')}</div>`;
+                return;
+            }
+
+            if (data.next_match_date && el.nextMatchDateInput && !el.nextMatchDateInput.value) {
+                el.nextMatchDateInput.value = data.next_match_date;
+            }
+
+            renderAdminMatchesList(data.matches || []);
+        } catch (err) {
+            el.adminMatchesListContainer.innerHTML = '<div style="text-align:center; padding:1.5rem; color:#f87171;">Failed to load match archives.</div>';
+        }
+    }
+
+    function renderAdminMatchesList(matches) {
+        if (!el.adminMatchesListContainer) return;
+        if (!matches || matches.length === 0) {
+            el.adminMatchesListContainer.innerHTML = `
+                <div class="roster-empty" style="padding:2rem 1rem; text-align:center;">
+                    <div style="font-size:1.1rem; font-weight:700; margin-bottom:0.25rem;">No Archived Matches Yet</div>
+                    <div style="font-size:0.85rem; color:var(--text-secondary);">Start and finish a match above to automatically create persistent records.</div>
+                </div>
+            `;
+            return;
+        }
+
+        const editSvg = window.TurfIcons ? TurfIcons.icon('clock', { width:12, height:12 }) : '';
+        const trashSvg = window.TurfIcons ? TurfIcons.icon('trash', { width:12, height:12 }) : '';
+
+        const html = matches.map(m => {
+            const isExpanded = expandedAdminMatches.has(m.id);
+            const statusBadge = m.status === 'live' 
+                ? '<span class="tier-badge" style="background:#059669; color:#fff; font-weight:800;">LIVE</span>'
+                : '<span class="tier-badge tier-regular" style="font-size:0.75rem;">Finished</span>';
+
+            const goalsHtml = (m.goals && m.goals.length > 0)
+                ? m.goals.map(g => `
+                    <div style="display:flex; justify-content:space-between; align-items:center; padding:0.4rem 0.6rem; border-bottom:1px solid rgba(255,255,255,0.05); font-size:0.85rem;">
+                        <div>
+                            <span style="font-weight:800; color:var(--grass-light); font-family:monospace; margin-right:0.4rem;">${g.match_minute}'</span>
+                            <span style="font-weight:700;">${escapeHtml(g.player_name)}</span>
+                            <span style="color:var(--text-dim); font-size:0.8rem; margin-left:0.35rem;">(${escapeHtml(g.credited_team_name)})</span>
+                            ${g.is_own_goal ? '<span style="color:#f87171; font-size:0.75rem; font-weight:800; margin-left:0.35rem;">[OG]</span>' : ''}
+                        </div>
+                        <div style="display:flex; gap:0.4rem;">
+                            <button type="button" class="btn btn-outline btn-sm btn-edit-match-goal" data-id="${g.id}" data-min="${g.match_minute}" data-sec="${g.match_second}" data-name="${escapeHtml(g.player_name)}" style="padding:0.2rem 0.5rem; font-size:0.75rem; display:inline-flex; align-items:center; gap:0.25rem;">
+                                ${editSvg} Edit
+                            </button>
+                            <button type="button" class="btn btn-outline btn-sm btn-del-match-goal" data-id="${g.id}" data-match="${m.id}" data-name="${escapeHtml(g.player_name)}" style="padding:0.2rem 0.5rem; font-size:0.75rem; border-color:#ef4444; color:#f87171; display:inline-flex; align-items:center; gap:0.25rem;">
+                                ${trashSvg} Delete
+                            </button>
+                        </div>
+                    </div>
+                `).join('')
+                : '<div style="font-size:0.8rem; color:var(--text-dim); padding:0.5rem;">No goals recorded for this match.</div>';
+
+            const squadsHtml = (m.squads && m.squads.length > 0)
+                ? `<div style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:0.75rem; line-height:1.4;">
+                    <strong>Squad Snapshot:</strong> ${m.squads.map(s => escapeHtml(s.player_name)).join(', ')}
+                   </div>`
+                : '';
+
+            return `
+                <div class="admin-card" style="margin-bottom:1rem; border:1px solid rgba(255,255,255,0.08); padding:1rem;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+                        <div>
+                            <div style="display:flex; align-items:center; gap:0.5rem;">
+                                <strong style="font-size:1.05rem;">Match #${m.id}</strong>
+                                <span style="color:var(--text-secondary); font-size:0.85rem;">${escapeHtml(m.played_on_formatted)}</span>
+                                ${statusBadge}
+                            </div>
+                            <div style="font-size:0.85rem; color:var(--text-secondary); margin-top:0.2rem;">
+                                Duration: <strong>${m.duration_formatted}</strong> • Winner: <strong style="color:var(--grass-light);">${escapeHtml(m.winner)}</strong>
+                            </div>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:1rem;">
+                            <div style="font-size:1.4rem; font-weight:900; font-family:monospace; letter-spacing:0.05em; background:rgba(0,0,0,0.3); padding:0.35rem 0.85rem; border-radius:var(--radius-sm); border:1px solid var(--border-pitch);">
+                                ${m.runda_score} - ${m.makongeni_score}
+                            </div>
+                            <button type="button" class="btn btn-outline btn-sm btn-toggle-admin-match" data-id="${m.id}">
+                                ${isExpanded ? 'Hide Details' : 'View Goals & Squads'}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="adminMatchDetail_${m.id}" style="display:${isExpanded ? 'block' : 'none'}; margin-top:1rem; border-top:1px solid rgba(255,255,255,0.08); padding-top:0.85rem;">
+                        ${squadsHtml}
+                        <div style="font-weight:700; font-size:0.85rem; margin-bottom:0.4rem; color:var(--text-secondary);">Goals (${m.goals ? m.goals.length : 0}):</div>
+                        <div style="background:rgba(0,0,0,0.25); border-radius:var(--radius-sm); border:1px solid rgba(255,255,255,0.05);">
+                            ${goalsHtml}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        el.adminMatchesListContainer.innerHTML = html;
+
+        // Attach event listeners
+        el.adminMatchesListContainer.querySelectorAll('.btn-toggle-admin-match').forEach(btn => {
+            btn.addEventListener('click', function () {
+                const mid = parseInt(this.getAttribute('data-id'), 10);
+                const detailEl = document.getElementById(`adminMatchDetail_${mid}`);
+                if (expandedAdminMatches.has(mid)) {
+                    expandedAdminMatches.delete(mid);
+                    if (detailEl) detailEl.style.display = 'none';
+                    this.textContent = 'View Goals & Squads';
+                } else {
+                    expandedAdminMatches.add(mid);
+                    if (detailEl) detailEl.style.display = 'block';
+                    this.textContent = 'Hide Details';
+                }
+            });
+        });
+
+        el.adminMatchesListContainer.querySelectorAll('.btn-edit-match-goal').forEach(btn => {
+            btn.addEventListener('click', function () {
+                const gid = parseInt(this.getAttribute('data-id'), 10);
+                const min = parseInt(this.getAttribute('data-min'), 10) || 0;
+                const sec = parseInt(this.getAttribute('data-sec'), 10) || 0;
+                const name = this.getAttribute('data-name');
+
+                const newMin = prompt(`Edit match minute for ${name}'s goal:`, min);
+                if (newMin === null) return;
+                const parsedMin = parseInt(newMin, 10);
+                if (isNaN(parsedMin) || parsedMin < 0) {
+                    showToast('Please enter a valid minute (>= 0).', 'warning');
+                    return;
+                }
+                handleSaveAdminGoalTime(gid, parsedMin, sec);
+            });
+        });
+
+        el.adminMatchesListContainer.querySelectorAll('.btn-del-match-goal').forEach(btn => {
+            btn.addEventListener('click', function () {
+                const gid = parseInt(this.getAttribute('data-id'), 10);
+                const name = this.getAttribute('data-name');
+                if (!confirm(`Delete goal by ${name}? The match score will automatically recompute.`)) return;
+                handleDeleteAdminGoal(gid);
+            });
+        });
+    }
+
+    async function handleSaveAdminGoalTime(goalId, minute, second) {
+        try {
+            const res = await fetch('api.php?action=match_edit_goal', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ goal_id: goalId, match_minute: minute, match_second: second })
+            });
+            const result = await res.json();
+            if (result.success) {
+                showToast(result.message, 'success');
+                fetchAdminMatches();
+            } else {
+                showToast(result.error || 'Failed to update goal time', 'error');
+            }
+        } catch (err) {
+            showToast('Network error updating goal time', 'error');
+        }
+    }
+
+    async function handleDeleteAdminGoal(goalId) {
+        try {
+            const res = await fetch('api.php?action=match_delete_goal', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ goal_id: goalId })
+            });
+            const result = await res.json();
+            if (result.success) {
+                showToast(result.message, 'success');
+                fetchAdminMatches();
+            } else {
+                showToast(result.error || 'Failed to delete goal', 'error');
+            }
+        } catch (err) {
+            showToast('Network error deleting goal', 'error');
         }
     }
 

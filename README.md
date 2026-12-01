@@ -27,11 +27,18 @@ The application follows a streamlined matchday flow:
 3. **Share Links**:
    - Each player has a unique, secure link (e.g. `/pick.php?t=...`).
    - Admin shares links via WhatsApp individually or uses **"Copy All Player Passes"**.
-4. **Players See Their Team**:
-   - **Before the Draw**: Friendly waiting screen (*"Teams have not been drawn yet. Check back soon"*) with subtle animated pulse, auto-checking every 5 seconds.
-   - **After the Draw**: Exciting reveal screen showing *"You are on Runda FC"* (or Makongeni FC) in team colors, followed by full squad lists (names only, **no skill tier badges are ever revealed to players**) and the live match scoreboard.
-   - **Self-Picking Removed**: Team-selection buttons and slot-count badges have been removed. Calling `api.php?action=pick` directly is permanently rejected with HTTP 403 Forbidden.
-5. **Post-Draw Controls (Admin in Setup State)**:
+4. **Player Hub (`pick.php`, Mobile-First Sticky Bottom Tabs)**:
+   - **Tab 1 — My Team**: Waiting screen before the draw (5s poll); reveal banner + full squads (names only, no tiers) + personal stats (Goals, Matches, Win Rate) after the draw.
+   - **Tab 2 — Live**: Live scoreboard, server-synced clock (`MM:SS`), pulsing `LIVE` chip, newest-first goal feed with `(OG)` tags, score flash on goal, and automatic fallback to last match result when offline/idle. Shows optional Next Match date banner. Polls active tab every 3s.
+   - **Tab 3 — Top Scorers**: Leaderboard ranked by total goals (own goals excluded), matches played, and goals per match (`G/M`), shared rank on ties, top-3 medals (🥇, 🥈, 🥉), viewer highlighted, **All Time / Last Match** toggle, and an **Own Goal Club** list.
+   - **Tab 4 — History**: All-time Head-to-Head summary (`Runda Wins`, `Draws`, `Makongeni Wins`, `Total Goals`) and collapsible finished match cards with squad snapshots and side-by-side team goal timelines.
+5. **Match Archives & Admin Goal Editor**:
+   - **Start Match** creates a persistent row in `matches` and snapshots active squads into `match_players`.
+   - **End Match** freezes duration and stores final scores/winner derived directly from `goals`.
+   - **Start New Match** preserves all match history and goals while clearing the active scoreboard for the next game.
+   - **Admin Matches & Goal Editor**: Edit or delete goals in any historical match (scores and Head-to-Head automatically recompute) and configure the **Next Match Date**.
+   - **Protected Wipe**: Only **"Reset Everything"** (guarded by typed-word confirmation `RESET`) deletes archived matches and history.
+6. **Post-Draw Controls (Admin in Setup State)**:
    - **Redraw Teams**: Clears assignments and runs a fresh balanced draw with the same 4 Skilled + 5 Regular rules. Tracks redraw count (*"Redraw Teams (3)"*).
    - **Swap Two Players**: Admin can exchange two players between teams, but **strictly within the same tier** (Skilled ↔ Skilled, Regular ↔ Regular). Server validates and blocks any cross-tier swaps.
    - **Reset Teams**: Clears team assignments and returns all player passes back to the waiting screen.
@@ -85,6 +92,12 @@ To verify the balanced draw engine, player privacy, and match flow:
    C:\xampp\php\php.exe tests\test_match_history.php
    ```
    *Confirms 22 integration tests for match archiving, top scorers, and MOTM awards (22/22 PASS).*
+
+5. **Run Match Archives & Player Hub Test Suite**:
+   ```powershell
+   C:\xampp\php\php.exe tests\test_archive_and_hub.php
+   ```
+   *Simulates playing 2 full matches, verifies `Start New Match` preserves Match 1, validates Player Hub (`status`, `live`, `top_scorers` ties/medals/OG club, `history` head-to-head & timelines), tests admin goal edit/delete score recomputation, and verifies typed-word `RESET` confirmation (35/35 PASS).*
 
 ---
 

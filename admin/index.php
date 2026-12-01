@@ -265,6 +265,20 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
                 </div>
             </section>
 
+            <!-- Next Match Date / Schedule Banner (Shown on Player Hub Live Tab) -->
+            <section class="admin-card" style="margin-bottom:1.5rem; padding:0.9rem 1.25rem; border-left:3px solid var(--grass-light);">
+                <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem;">
+                    <label for="nextMatchDateInput" style="font-size:0.85rem; font-weight:700; color:var(--text-secondary); white-space:nowrap; display:inline-flex; align-items:center; gap:0.35rem;">
+                        <span id="nextMatchClockIcon"></span> Next Match Date:
+                    </label>
+                    <input type="text" id="nextMatchDateInput" class="form-input" style="flex:1; min-width:260px; padding:0.45rem 0.75rem; font-size:0.85rem;" placeholder="e.g. Friday, Dec 5 • 8:00 PM">
+                    <button type="button" id="saveNextMatchDateBtn" class="btn btn-primary btn-sm">Save Date</button>
+                    <span style="font-size:0.75rem; color:var(--text-dim);">
+                        (Displayed to players on the Player Hub Live tab)
+                    </span>
+                </div>
+            </section>
+
             <!-- ==========================================
                  Live Match & Scoreboard Section
                  ========================================== -->
@@ -308,6 +322,29 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
                 <!-- Archived Matches List -->
                 <div id="archivedMatchesContainer" style="margin-top:1.25rem;">
                     <div style="text-align:center; padding:1.5rem; color:var(--text-dim);">Loading match archives...</div>
+                </div>
+            </section>
+
+            <!-- ==========================================
+                 Match Archives & Goal Editor (Admin)
+                 ========================================== -->
+            <section id="adminMatchesSection" class="admin-card" style="margin-bottom:2.5rem;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1.25rem;">
+                    <div>
+                        <h2 style="font-size:1.25rem; font-weight:800; margin:0 0 0.25rem 0; display:flex; align-items:center; gap:0.5rem; letter-spacing:-0.02em;">
+                            <span id="adminMatchesTitleIcon"></span> Match Archives & Goal Editor
+                        </h2>
+                        <span style="font-size:0.8rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.04em; font-weight:700;">
+                            Inspect Match Snapshots • Edit Goal Minutes • Delete Goals with Score Auto-Recompute
+                        </span>
+                    </div>
+                    <button type="button" id="btnRefreshAdminMatches" class="btn btn-outline btn-sm" style="display:inline-flex; align-items:center; gap:0.35rem; font-weight:700;">
+                        <span id="refreshAdminMatchesIcon"></span> Refresh Matches
+                    </button>
+                </div>
+
+                <div id="adminMatchesListContainer">
+                    <div style="text-align:center; padding:1.5rem; color:var(--text-dim);">Loading matches & goal editor...</div>
                 </div>
             </section>
 
@@ -373,6 +410,33 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
             <div class="modal-actions">
                 <button type="button" class="modal-btn modal-btn-cancel" id="adminModalCancelBtn">Cancel</button>
                 <button type="button" class="modal-btn modal-btn-confirm" id="adminModalConfirmBtn">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==========================================
+         Strict Typed-Word Reset Confirmation Modal
+         ========================================== -->
+    <div class="modal-overlay" id="typedResetModalOverlay" role="dialog" aria-modal="true">
+        <div class="modal-box" style="max-width:440px; text-align:left;">
+            <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
+                <span id="typedResetIcon"></span>
+                <h3 class="modal-title" style="color:#f87171; margin:0;">Reset Everything</h3>
+            </div>
+            <p style="color:var(--text-secondary); font-size:0.875rem; line-height:1.5; margin-bottom:1rem;">
+                This action will <strong>permanently delete all match archives, goals, player assignments, and history</strong>. Player roster profiles will be preserved.
+            </p>
+            <p style="color:var(--text-primary); font-size:0.85rem; font-weight:700; margin-bottom:0.5rem;">
+                To confirm, type <span style="color:#ef4444; font-family:monospace; background:rgba(239,68,68,0.15); padding:2px 6px; border-radius:4px;">RESET</span> below:
+            </p>
+            <div class="form-group" style="margin-bottom:1.25rem;">
+                <input type="text" id="typedResetConfirmInput" class="form-input" placeholder="Type RESET to confirm" autocomplete="off" style="border-color:#ef4444; font-weight:700;">
+            </div>
+            <div class="modal-actions">
+                <button type="button" class="modal-btn modal-btn-cancel" id="btnCancelTypedReset">Cancel</button>
+                <button type="button" class="modal-btn modal-btn-confirm" id="btnConfirmTypedReset" style="background:#dc2626; color:#fff;" disabled>
+                    Wipe Everything
+                </button>
             </div>
         </div>
     </div>
@@ -720,6 +784,10 @@ $isLoggedIn = !empty($_SESSION[ADMIN_SESSION_KEY]);
                 setIcon('resetTeamsBtnIcon', 'alert', { width: 14, height: 14 });
                 setIcon('revealBallIcon', 'ball', { width: 28, height: 28, class: 'text-brand' });
                 setIcon('swapModalIcon', 'users', { width: 20, height: 20 });
+                setIcon('adminMatchesTitleIcon', 'trophy', { width: 20, height: 20 });
+                setIcon('refreshAdminMatchesIcon', 'refresh', { width: 14, height: 14 });
+                setIcon('typedResetIcon', 'alert', { width: 22, height: 22 });
+                setIcon('nextMatchClockIcon', 'clock', { width: 15, height: 15 });
             }
         });
     </script>

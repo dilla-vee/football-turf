@@ -97,3 +97,48 @@ CREATE TABLE IF NOT EXISTS match_history_goals (
 CREATE INDEX IF NOT EXISTS idx_mh_created ON match_history(created_at);
 CREATE INDEX IF NOT EXISTS idx_mhg_match ON match_history_goals(match_id);
 CREATE INDEX IF NOT EXISTS idx_mhg_player ON match_history_goals(player_name);
+
+-- 7. Match Archiving System (matches, match_players, goals.match_id)
+CREATE TABLE IF NOT EXISTS matches (
+    id SERIAL PRIMARY KEY,
+    played_on DATE NOT NULL DEFAULT CURRENT_DATE,
+    started_at TIMESTAMPTZ NULL,
+    ended_at TIMESTAMPTZ NULL,
+    duration_seconds INT NOT NULL DEFAULT 0,
+    runda_score INT NOT NULL DEFAULT 0,
+    makongeni_score INT NOT NULL DEFAULT 0,
+    winner VARCHAR(50) NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'finished',
+    team_mode VARCHAR(16) NOT NULL DEFAULT '2_teams',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_matches_played ON matches (played_on);
+CREATE INDEX IF NOT EXISTS idx_matches_status ON matches (status);
+
+CREATE TABLE IF NOT EXISTS match_players (
+    match_id INT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    player_id INT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    team_id INT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+    PRIMARY KEY (match_id, player_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_mp_match ON match_players(match_id);
+CREATE INDEX IF NOT EXISTS idx_mp_player ON match_players(player_id);
+
+-- Add match_id column to goals if not exists
+DO $$ 
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'goals' AND column_name = 'match_id') THEN
+        ALTER TABLE goals ADD COLUMN match_id INT NULL REFERENCES matches(id) ON DELETE CASCADE;
+        CREATE INDEX IF NOT EXISTS idx_goals_match_player ON goals(match_id, player_id);
+    END IF;
+END $$;
+
+INSERT INTO settings (setting_key, setting_value) 
+VALUES ('next_match_date', '')
+ON CONFLICT (setting_key) DO NOTHING;
+
+INSERT INTO settings (setting_key, setting_value) 
+VALUES ('active_match_id', '')
+ON CONFLICT (setting_key) DO NOTHING;

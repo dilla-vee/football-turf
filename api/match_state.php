@@ -9,42 +9,51 @@ require_once __DIR__ . '/../db.php';
 
 // Non-blocking session check: read session and close file lock immediately to prevent request queuing
 $isAdminAuth = false;
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-    $isAdminAuth = !empty($_SESSION[ADMIN_SESSION_KEY]);
-    session_write_close();
-} else {
-    $isAdminAuth = !empty($_SESSION[ADMIN_SESSION_KEY]);
+if (empty($GLOBALS['TURF_SKIP_MATCH_DISPATCH'])) {
+    if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
+        session_start();
+        $isAdminAuth = !empty($_SESSION[ADMIN_SESSION_KEY]);
+        session_write_close();
+    } else {
+        $isAdminAuth = !empty($_SESSION[ADMIN_SESSION_KEY]);
+    }
 }
 
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-cache, no-store, must-revalidate');
+if (!headers_sent()) {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-cache, no-store, must-revalidate');
+}
 
 // Helper to check admin authentication
-function isAdminAuthenticated(): bool {
-    global $isAdminAuth;
-    return $isAdminAuth;
+if (!function_exists('isAdminAuthenticated')) {
+    function isAdminAuthenticated(): bool {
+        global $isAdminAuth;
+        return $isAdminAuth;
+    }
 }
 
-try {
-    $pdo = getDb();
-    $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+// Only dispatch if not skipped by internal includer (e.g., api.php or tests)
+if (empty($GLOBALS['TURF_SKIP_MATCH_DISPATCH'])) {
+    try {
+        $pdo = getDb();
+        $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
-    if ($method === 'GET') {
-        handleGetMatchState($pdo);
-    } elseif ($method === 'POST') {
-        handlePostMatchAction($pdo);
-    } else {
-        http_response_code(405);
-        echo json_encode(['success' => false, 'error' => 'Method not allowed']);
+        if ($method === 'GET') {
+            handleGetMatchState($pdo);
+        } elseif ($method === 'POST') {
+            handlePostMatchAction($pdo);
+        } else {
+            http_response_code(405);
+            echo json_encode(['success' => false, 'error' => 'Method not allowed']);
+        }
+    } catch (Throwable $e) {
+        http_response_code(500);
+        $msg = $e->getMessage();
+        if (stripos($msg, 'match_state') !== false || stripos($msg, 'goals') !== false) {
+            $msg = "Database tables 'match_state' or 'goals' are missing. Please run supabase_migration.sql in your Supabase SQL Editor.";
+        }
+        echo json_encode(['success' => false, 'error' => 'Server error: ' . $msg]);
     }
-} catch (Throwable $e) {
-    http_response_code(500);
-    $msg = $e->getMessage();
-    if (stripos($msg, 'match_state') !== false || stripos($msg, 'goals') !== false) {
-        $msg = "Database tables 'match_state' or 'goals' are missing. Please run supabase_migration.sql in your Supabase SQL Editor.";
-    }
-    echo json_encode(['success' => false, 'error' => 'Server error: ' . $msg]);
 }
 
 /**
@@ -84,17 +93,48 @@ function buildMatchPayload(PDO $pdo): array {
     $teamsRaw = $teamsStmt->fetchAll();
 
     // 4. Calculate Scores directly from goals table
+    ensureMatchArchiveTables($pdo);
+    $activeMatchId = getActiveMatchId($pdo);
+
     $scoresByTeam = [];
     foreach ($teamsRaw as $t) {
         $scoresByTeam[(int)$t['id']] = 0;
     }
 
-    $scoreCountStmt = $pdo->query("SELECT team_id, COUNT(*) as score FROM goals GROUP BY team_id");
-    while ($row = $scoreCountStmt->fetch()) {
-        $scoresByTeam[(int)$row['team_id']] = (int)$row['score'];
+    $goalsRaw = [];
+    if ($state === 'setup' && !$activeMatchId) {
+        // Setup state with no active match: scores are 0-0, active goals are empty
+        $goalsRaw = [];
+    } else {
+        $goalWhere = $activeMatchId ? "WHERE g.match_id = {$activeMatchId}" : "WHERE g.match_id IS NULL";
+        $scoreCountStmt = $pdo->query("SELECT team_id, COUNT(*) as score FROM goals " . ($activeMatchId ? "WHERE match_id = {$activeMatchId}" : "WHERE match_id IS NULL") . " GROUP BY team_id");
+        while ($row = $scoreCountStmt->fetch()) {
+            $scoresByTeam[(int)$row['team_id']] = (int)$row['score'];
+        }
+
+        // 5. Fetch Goals chronologically
+        $goalsStmt = $pdo->query("
+            SELECT 
+                g.id, 
+                g.player_id, 
+                g.team_id, 
+                g.is_own_goal, 
+                g.match_minute, 
+                g.match_second, 
+                g.created_at,
+                p.name AS player_name,
+                p.team_id AS player_team_id,
+                t.name AS credited_team_name
+            FROM goals g
+            JOIN players p ON g.player_id = p.id
+            JOIN teams t ON g.team_id = t.id
+            {$goalWhere}
+            ORDER BY g.match_minute ASC, g.match_second ASC, g.id ASC
+        ");
+        $goalsRaw = $goalsStmt->fetchAll();
     }
 
-    // Map team scores
+    // Map team scores & formatted teams
     $rundaScore = 0;
     $makoScore = 0;
     $teamsFormatted = [];
@@ -112,26 +152,6 @@ function buildMatchPayload(PDO $pdo): array {
             'score' => $score
         ];
     }
-
-    // 5. Fetch Goals chronologically
-    $goalsStmt = $pdo->query("
-        SELECT 
-            g.id, 
-            g.player_id, 
-            g.team_id, 
-            g.is_own_goal, 
-            g.match_minute, 
-            g.match_second, 
-            g.created_at,
-            p.name AS player_name,
-            p.team_id AS player_team_id,
-            t.name AS credited_team_name
-        FROM goals g
-        JOIN players p ON g.player_id = p.id
-        JOIN teams t ON g.team_id = t.id
-        ORDER BY g.match_minute ASC, g.match_second ASC, g.id ASC
-    ");
-    $goalsRaw = $goalsStmt->fetchAll();
 
     $goalsFormatted = [];
     foreach ($goalsRaw as $g) {
@@ -200,6 +220,7 @@ function buildMatchPayload(PDO $pdo): array {
         'team_caps' => $caps,
         'draw_state' => $drawState,
         'started_at' => $startedAt,
+        'started_at_ts' => !empty($startedAt) ? strtotime($startedAt) : null,
         'ended_at' => $endedAt,
         'server_time' => $serverTime,
         'elapsed_seconds' => $elapsedSeconds,
@@ -216,6 +237,7 @@ function buildMatchPayload(PDO $pdo): array {
         'required_players_count' => $requiredPlayers,
         'remaining_to_pick' => $remainingToPick,
         'can_start' => $canStart,
+        'active_match_id' => $activeMatchId,
         'whatsapp_result' => $whatsappText
     ];
 }
@@ -325,6 +347,36 @@ function handleStartMatch(PDO $pdo, array $jsonInput = []): void {
         ");
         $updateState->execute();
 
+        // Create new row in matches table and snapshot players
+        ensureMatchArchiveTables($pdo);
+        $teamMode = getTeamMode($pdo);
+
+        $stmtMatch = $pdo->prepare("
+            INSERT INTO matches (played_on, started_at, runda_score, makongeni_score, winner, status, team_mode, created_at)
+            VALUES (CURRENT_DATE, NOW(), 0, 0, NULL, 'live', ?, NOW())
+        ");
+        $stmtMatch->execute([$teamMode]);
+        $newMatchId = (int)$pdo->lastInsertId();
+
+        // Snapshot current player rosters into match_players
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        if ($driver === 'pgsql') {
+            $snapStmt = $pdo->prepare("
+                INSERT INTO match_players (match_id, player_id, team_id)
+                SELECT ?, id, team_id FROM players WHERE team_id IS NOT NULL
+                ON CONFLICT (match_id, player_id) DO UPDATE SET team_id = EXCLUDED.team_id
+            ");
+        } else {
+            $snapStmt = $pdo->prepare("
+                INSERT IGNORE INTO match_players (match_id, player_id, team_id)
+                SELECT ?, id, team_id FROM players WHERE team_id IS NOT NULL
+            ");
+        }
+        $snapStmt->execute([$newMatchId]);
+
+        // Save active_match_id in settings
+        setActiveMatchId($pdo, $newMatchId);
+
         // Automatically lock picking so nobody changes sides mid-game
         $updateLock = $pdo->prepare("UPDATE settings SET setting_value = '1' WHERE setting_key = 'picking_locked'");
         $updateLock->execute();
@@ -364,6 +416,25 @@ function handleEndMatch(PDO $pdo): void {
             WHERE id = 1
         ");
         $updateStmt->execute();
+
+        $activeMatchId = getActiveMatchId($pdo);
+        if ($activeMatchId) {
+            $stmtState = $pdo->query("SELECT started_at, ended_at FROM match_state WHERE id = 1");
+            $st = $stmtState->fetch();
+            $durationSec = 0;
+            if (!empty($st['started_at']) && !empty($st['ended_at'])) {
+                $durationSec = max(0, strtotime($st['ended_at']) - strtotime($st['started_at']));
+            } elseif (!empty($st['started_at'])) {
+                $durationSec = max(0, time() - strtotime($st['started_at']));
+            }
+            $scores = recomputeMatchScores($pdo, $activeMatchId);
+            $updM = $pdo->prepare("
+                UPDATE matches 
+                SET ended_at = COALESCE(ended_at, NOW()), duration_seconds = ?, runda_score = ?, makongeni_score = ?, winner = ?, status = 'finished'
+                WHERE id = ?
+            ");
+            $updM->execute([$durationSec, $scores['runda_score'], $scores['makongeni_score'], $scores['winner'], $activeMatchId]);
+        }
 
         $pdo->commit();
 
@@ -479,12 +550,30 @@ function handleRecordGoal(PDO $pdo, array $jsonInput): void {
             $matchSecond = (int)($elapsedSec % 60);
         }
 
+        // Ensure active match exists
+        $activeMatchId = getActiveMatchId($pdo);
+        if (!$activeMatchId) {
+            $teamMode = getTeamMode($pdo);
+            $stmtM = $pdo->prepare("INSERT INTO matches (played_on, started_at, runda_score, makongeni_score, winner, status, team_mode, created_at) VALUES (CURRENT_DATE, NOW(), 0, 0, NULL, 'live', ?, NOW())");
+            $stmtM->execute([$teamMode]);
+            $activeMatchId = (int)$pdo->lastInsertId();
+            setActiveMatchId($pdo, $activeMatchId);
+            $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+            if ($driver === 'pgsql') {
+                $snapStmt = $pdo->prepare("INSERT INTO match_players (match_id, player_id, team_id) SELECT ?, id, team_id FROM players WHERE team_id IS NOT NULL ON CONFLICT (match_id, player_id) DO UPDATE SET team_id = EXCLUDED.team_id");
+            } else {
+                $snapStmt = $pdo->prepare("INSERT IGNORE INTO match_players (match_id, player_id, team_id) SELECT ?, id, team_id FROM players WHERE team_id IS NOT NULL");
+            }
+            try { $snapStmt->execute([$activeMatchId]); } catch (Throwable $e) {}
+        }
+
         // Insert goal row
         $stmtInsert = $pdo->prepare("
-            INSERT INTO goals (player_id, team_id, is_own_goal, match_minute, match_second, created_at)
-            VALUES (?, ?, ?, ?, ?, NOW())
+            INSERT INTO goals (match_id, player_id, team_id, is_own_goal, match_minute, match_second, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, NOW())
         ");
         $stmtInsert->execute([
+            $activeMatchId,
             $playerId,
             $creditedTeamId,
             $isOwnGoal ? 1 : 0,
@@ -493,6 +582,9 @@ function handleRecordGoal(PDO $pdo, array $jsonInput): void {
         ]);
 
         $goalId = (int)$pdo->lastInsertId();
+
+        // Recompute match scores derived from goals
+        recomputeMatchScores($pdo, $activeMatchId);
 
         $pdo->commit();
 
@@ -516,10 +608,13 @@ function handleRecordGoal(PDO $pdo, array $jsonInput): void {
 function handleUndoGoal(PDO $pdo): void {
     $pdo->beginTransaction();
     try {
+        $activeMatchId = getActiveMatchId($pdo);
+        $clause = $activeMatchId ? "WHERE g.match_id = {$activeMatchId}" : "";
         $lastGoalStmt = $pdo->query("
-            SELECT g.id, p.name as player_name, g.match_minute 
+            SELECT g.id, g.match_id, p.name as player_name, g.match_minute 
             FROM goals g 
             JOIN players p ON g.player_id = p.id 
+            {$clause}
             ORDER BY g.id DESC LIMIT 1 FOR UPDATE
         ");
         $lastGoal = $lastGoalStmt->fetch();
@@ -533,6 +628,10 @@ function handleUndoGoal(PDO $pdo): void {
 
         $delStmt = $pdo->prepare("DELETE FROM goals WHERE id = ?");
         $delStmt->execute([(int)$lastGoal['id']]);
+
+        if (!empty($lastGoal['match_id'])) {
+            recomputeMatchScores($pdo, (int)$lastGoal['match_id']);
+        }
 
         $pdo->commit();
 
@@ -558,8 +657,16 @@ function handleDeleteGoal(PDO $pdo, array $jsonInput): void {
         return;
     }
 
+    $fetchStmt = $pdo->prepare("SELECT match_id FROM goals WHERE id = ?");
+    $fetchStmt->execute([$goalId]);
+    $mid = $fetchStmt->fetchColumn();
+
     $delStmt = $pdo->prepare("DELETE FROM goals WHERE id = ?");
     $delStmt->execute([$goalId]);
+
+    if ($mid) {
+        recomputeMatchScores($pdo, (int)$mid);
+    }
 
     $payload = buildMatchPayload($pdo);
     $payload['message'] = 'Goal removed successfully.';
@@ -606,7 +713,9 @@ function handleResetMatch(PDO $pdo, array $jsonInput = []): void {
         $startedAt = $stateRow['started_at'] ?? null;
         $endedAt = $stateRow['ended_at'] ?? null;
 
-        // 2. Fetch all current goals
+        // 2. Fetch all current goals for the active match only
+        $activeMatchId = getActiveMatchId($pdo);
+        $goalWhere = $activeMatchId ? "WHERE g.match_id = {$activeMatchId}" : "WHERE g.match_id IS NULL";
         $goalsStmt = $pdo->query("
             SELECT 
                 g.id, g.player_id, g.team_id, g.is_own_goal, g.match_minute, g.match_second,
@@ -614,6 +723,7 @@ function handleResetMatch(PDO $pdo, array $jsonInput = []): void {
             FROM goals g
             JOIN players p ON g.player_id = p.id
             JOIN teams t ON g.team_id = t.id
+            {$goalWhere}
             ORDER BY g.match_minute ASC, g.match_second ASC, g.id ASC
         ");
         $goals = $goalsStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -621,6 +731,7 @@ function handleResetMatch(PDO $pdo, array $jsonInput = []): void {
         $archived = false;
         $matchCode = null;
         $motm = null;
+        $durationSec = 0;
 
         // Archive if goals were scored OR if match was live/finished
         if (!empty($goals) || $currentState === 'live' || $currentState === 'finished') {
@@ -752,10 +863,24 @@ function handleResetMatch(PDO $pdo, array $jsonInput = []): void {
             $archived = true;
         }
 
-        // 3. Clear active goals & reset match_state to 'setup'
-        $pdo->exec("DELETE FROM goals");
+        // Also finalize matches archive row if active
+        $activeMatchId = getActiveMatchId($pdo);
+        if ($activeMatchId) {
+            $scores = recomputeMatchScores($pdo, $activeMatchId);
+            $updM = $pdo->prepare("
+                UPDATE matches 
+                SET ended_at = COALESCE(ended_at, NOW()), duration_seconds = ?, runda_score = ?, makongeni_score = ?, winner = ?, status = 'finished'
+                WHERE id = ?
+            ");
+            $updM->execute([$durationSec ?? 0, $scores['runda_score'], $scores['makongeni_score'], $scores['winner'], $activeMatchId]);
+        }
+
+        // 3. Clear active match ID & reset match_state to 'setup'
+        // Preserves all persistent match history, matches rows, match_players, and goals!
+        $pdo->exec("DELETE FROM goals WHERE match_id IS NULL");
         $pdo->exec("UPDATE match_state SET state = 'setup', started_at = NULL, ended_at = NULL WHERE id = 1");
         $pdo->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'picking_locked'");
+        setActiveMatchId($pdo, null);
 
         $pdo->commit();
 
