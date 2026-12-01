@@ -7,8 +7,19 @@
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../db.php';
 
+/**
+ * Check admin session
+ */
+if (!function_exists('isAdminAuthenticated')) {
+    function isAdminAuthenticated(): bool {
+        return !empty($_SESSION[ADMIN_SESSION_KEY]);
+    }
+}
+
 if (empty($GLOBALS['TURF_SKIP_API_DISPATCH'])) {
-    session_start();
+    if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
+        session_start();
+    }
 
     if (!headers_sent()) {
         header('Content-Type: application/json; charset=utf-8');
@@ -135,15 +146,6 @@ if (empty($GLOBALS['TURF_SKIP_API_DISPATCH'])) {
     } catch (Throwable $e) {
         http_response_code(500);
         echo json_encode(['success' => false, 'error' => 'Server error: ' . $e->getMessage()]);
-    }
-}
-
-/**
- * Check admin session
- */
-if (!function_exists('isAdminAuthenticated')) {
-    function isAdminAuthenticated(): bool {
-        return !empty($_SESSION[ADMIN_SESSION_KEY]);
     }
 }
 
